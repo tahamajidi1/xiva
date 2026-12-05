@@ -5,7 +5,7 @@
  * ===================================================================== */
 'use strict';
 (function () {
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 
 /* ---------------- ابزار عمومی ---------------- */
 const FA = '۰۱۲۳۴۵۶۷۸۹';
@@ -587,6 +587,7 @@ function viewTrend() {
   const labels = l7.map(x => WEEK1[parseKey(x.date).getUTCDay()]);
   const kc = l7.map(x => x.kcal), pr = l7.map(x => x.protein), ws = l7.map(x => x.weight), cb = l7.map(x => x.carb), fb = l7.map(x => x.fiber), wn = l7.map(x => x.wins);
   const full = l7.filter(x => x.date < k && isN(x.deficit)), avgDef = full.length >= 3 ? mean(full.map(x => x.deficit)) : null;
+  let ck = 0; for (let i = 0; i < 28; i++) { const dd = L.day(D, addDays(k, -i)); if (isN(num(dd.energy))) ck++; }
   const pats = L.patterns(D, p, k), onT = wn.filter(v => v !== null && v >= 3).length;
   const gChart = (title, vals, tgt, id, unit, note) => `<section class="card chart"><div class="cap"><h2>${title}</h2><b>${vals.some(isN) ? fa(Math.round(mean(vals.filter(isN)))) + (unit ? ' ' + unit : '') : '—'}</b></div>
     ${vals.some(isN) ? barChart(vals, labels, tgt, l7, id, unit || '') : '<p class="muted">هنوز داده‌ای نیست.</p>'}<div class="tip" id="tip-${id}"></div>
@@ -595,7 +596,8 @@ function viewTrend() {
   <section class="card"><div class="cap"><h2 style="margin:0">این هفته</h2><b>${toFa(onT)} از ۷ روز روی مسیر</b></div>
     <div class="week">${l7.map((x, i) => `<div class="wd ${x.wins === null ? 'nd' : x.wins >= 3 ? 'on' : ''}"><i>${x.wins === null ? '' : toFa(x.wins)}</i><span>${labels[i]}</span></div>`).join('')}</div>
     <div class="note">روی مسیر یعنی دست‌کم ۳ بُرد از ۵ (خواب، حرکت، پروتئین، سوخت، کراتین). هفت از هفت لازم نیست؛ پنج از هفت عالی است.</div></section>
-  <section class="card analysis"><h2>الگوهای تو</h2>${pats.length ? pats.map(x => `<p>${esc(x)}</p>`).join('') : '<p class="muted">هنوز داده کافی نیست. با پر کردن «مرور شب» چند روز، اینجا ارتباط خواب، استرس، تمرین و خوردنت را می‌بینی.</p>'}
+  <section class="card analysis"><h2>الگوهای تو</h2>${pats.length ? pats.map(x => `<p>${esc(x)}</p>`).join('') : `<p class="muted">هنوز الگوی مطمئنی پیدا نشده. هر «مرور شب» یک داده تازه است؛ معمولاً بعد از حدود ۷ تا ۱۰ مرور، اولین الگوها پیدا می‌شوند.</p>
+      <div class="bar w" style="margin:4px 0 6px"><i style="width:${Math.min(100, ck / 10 * 100)}%"></i></div><p class="sm">${toFa(ck)} مرور شب در ۲۸ روز اخیر</p>`}
     <button class="btn line sm" data-a="mentor-mode" data-v="weekly" style="margin-top:6px">مرور هفتگی با منتور</button></section>
   <section class="card analysis"><h2>تحلیل وزن</h2>${wa.lines.map(x => `<p>${esc(x)}</p>`).join('')}</section>
   <section class="card analysis"><h2>تعادل انرژی هفته</h2>${isN(avgDef)
@@ -770,6 +772,7 @@ function viewMe() {
     ${S.installEvt && !standalone ? '<button class="btn y" data-a="install">نصب XIVA روی گوشی</button>' : ''}
     ${standalone ? '' : '<div class="note" style="margin:0">برای نصب: منوی Chrome ← «نصب برنامه» یا «افزودن به صفحه اصلی».</div>'}
     <div class="kv" style="margin:0"><span class="muted">اتصال</span><span class="sm">${S.online ? 'وصل ✓' : 'آفلاین'}${S.q.length ? ' · ' + toFa(S.q.length) + ' مورد در صف' : ''}</span></div>
+    <div class="kv" style="margin:0"><span class="muted">یادآور منتور</span><span class="sm">${S.D.notify ? 'روشن ✓ (تلگرام/بله)' : 'خاموش؛ منوی XIVA ← یادآور منتور'}</span></div>
     <div class="kv" style="margin:0"><span class="muted">Gemini</span><span class="sm">${S.D.gemini ? 'کلید ثبت شده' : 'کلید ثبت نشده (منوی XIVA در Sheets)'}</span></div>
     <button class="btn g" data-a="refresh">همگام‌سازی دوباره</button>
     <button class="btn line" data-a="disconnect">قطع اتصال این گوشی</button>
@@ -960,8 +963,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /** اگر لینک اتصال (#c=…) باز شده، به آن وصل شو؛ کد از نوار آدرس پاک می‌شود */
 async function fromHash() {
   if (!location.hash) return false;
+  const go = (location.hash.match(/go=(\w+)/) || [])[1];
   const hc = decodeConn(location.hash);
   history.replaceState(null, '', location.pathname + location.search);
+  if (go) { if (S.D) goTo(go); else S.goAfter = go; return false; }
   if (!hc || (S.conn && S.conn.k === hc.k && S.conn.u === hc.u)) return false;
   S.D = null; S.q = []; store.set('xiva_q', []); render();
   if (await connect(hc)) toast('وصل شد ✓');
@@ -969,11 +974,25 @@ async function fromHash() {
 }
 window.addEventListener('hashchange', fromHash);
 async function init() {
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* بدون حالت آفلاین */ });
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    // نسخه تازه همیشه گرفته شود؛ وقتی سرویس‌ورکر جدید فعال شد، یک بار صفحه تازه می‌شود
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { /* بدون حالت آفلاین */ });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !S.reloaded) { S.reloaded = true; location.reload(); } });
+  }
   if (await fromHash()) return;
   render();
   if (S.conn) await loadAll(!S.D);
+  goTo(S.goAfter); S.goAfter = null;
 }
+/** باز شدن از لینک یادآور تلگرام: #go=focus | checkin | trend */
+function goTo(g) {
+  if (!g || !S.D || !P().onboarded) return;
+  if (g === 'trend' || g === 'mentor') { S.tab = g; render(); return; }
+  S.tab = 'today'; S.date = todayKey(); render();
+  setTimeout(() => { const el = $('#' + g); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 80);
+}
+
 window.XL = { L, jal, jalLong, g2j, j2g, decodeConn, fa, num };
 init();
 })();
