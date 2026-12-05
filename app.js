@@ -5,7 +5,7 @@
  * ===================================================================== */
 'use strict';
 (function () {
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 /* ---------------- ابزار عمومی ---------------- */
 const FA = '۰۱۲۳۴۵۶۷۸۹';
@@ -105,7 +105,8 @@ const L = {
   intake(D, k) {
     const fs = L.foods(D, k);
     if (!fs.length) return null;
-    return { kcal: fs.reduce((s, f) => s + (num(f.kcal) || 0), 0), protein: fs.reduce((s, f) => s + (num(f.protein) || 0), 0), n: fs.length };
+    const sum = c => fs.reduce((s, f) => s + (num(f[c]) || 0), 0);
+    return { kcal: sum('kcal'), protein: sum('protein'), carb: sum('carb'), fiber: sum('fiber'), fat: sum('fat'), n: fs.length };
   },
   bmr(p, w) {
     if (!isN(w) || !p.height || !p.age) return null;
@@ -135,6 +136,9 @@ const L = {
       t.kcal = Math.max(floor, r50(t.maintenance - p.deficit));
     }
     if (isN(w)) t.protein = r5(w * p.perKg);
+    // کربوهیدرات = باقی کالری بعد از پروتئین و ۲۵٪ چربی؛ فیبر طبق توصیه رایج (مرد ۳۰، زن ۲۵ گرم)
+    if (t.kcal && t.protein) t.carb = Math.max(50, r5((t.kcal - t.protein * 4 - t.kcal * 0.25) / 4));
+    t.fiber = p.sex === 'f' ? 25 : 30;
     t.creatine = p.creTarget;
     return t;
   },
@@ -147,7 +151,7 @@ const L = {
     const out = [];
     for (let i = 6; i >= 0; i--) {
       const key = addDays(k, -i), d = L.day(D, key), it = L.intake(D, key), e = L.expenditure(D, p, key);
-      out.push({ date: key, kcal: it ? it.kcal : null, protein: it ? it.protein : null, weight: num(d.weight), out: e && it ? e.total : null,
+      out.push({ date: key, kcal: it ? it.kcal : null, protein: it ? it.protein : null, carb: it ? it.carb : null, fiber: it ? it.fiber : null, weight: num(d.weight), out: e && it ? e.total : null,
         deficit: e && it ? e.total - it.kcal : null, steps: num(d.steps), sleep: num(d.sleep_h), creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null,
         workout: d.workout_type ? d.workout_type + (num(d.workout_min) ? ' ' + num(d.workout_min) + 'دقیقه' : '') : null });
     }
@@ -194,12 +198,12 @@ const L = {
     const t = L.targets(D, p, k), it = L.intake(D, k), d = L.day(D, k), e = L.expenditure(D, p, k), wa = L.weightAnalysis(D, p, k);
     return {
       date: jalLong(k), time: new Date().toTimeString().slice(0, 5),
-      targets: { kcal: t.kcal || null, protein_g: t.protein || null, deficit_goal: p.deficit, creatine_g: p.creTarget },
-      today: { kcal_in: it ? Math.round(it.kcal) : null, protein_g: it ? Math.round(it.protein) : null, foods: L.foods(D, k).map(f => f.name + ' (' + f.amount + ')'),
+      targets: { kcal: t.kcal || null, protein_g: t.protein || null, carb_g: t.carb || null, fiber_g: t.fiber, deficit_goal: p.deficit, creatine_g: p.creTarget },
+      today: { kcal_in: it ? Math.round(it.kcal) : null, protein_g: it ? Math.round(it.protein) : null, carb_g: it ? Math.round(it.carb) : null, fiber_g: it ? Math.round(it.fiber) : null, foods: L.foods(D, k).map(f => f.name + ' (' + f.amount + ')'),
         est_burn: e ? Math.round(e.total) : null, deficit_est: L.deficit(D, p, k) !== null ? Math.round(L.deficit(D, p, k)) : null, weight: num(d.weight),
-        creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null, steps: num(d.steps), sleep_h: num(d.sleep_h), rhr: num(d.rhr),
+        creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null, steps: num(d.steps), sleep_last_night_h: num(d.sleep_h), rhr: num(d.rhr),
         workout: d.workout_type || null, workout_min: num(d.workout_min) },
-      last7: L.last7(D, p, k).map(x => ({ date: jalShort(x.date), kcal: x.kcal !== null ? Math.round(x.kcal) : null, protein: x.protein !== null ? Math.round(x.protein) : null, weight: x.weight, deficit: x.deficit !== null ? Math.round(x.deficit) : null, steps: x.steps, sleep: x.sleep, workout: x.workout })),
+      last7: L.last7(D, p, k).map(x => ({ date: jalShort(x.date), kcal: x.kcal !== null ? Math.round(x.kcal) : null, protein: x.protein !== null ? Math.round(x.protein) : null, carb: x.carb !== null ? Math.round(x.carb) : null, fiber: x.fiber !== null ? Math.round(x.fiber) : null, weight: x.weight, deficit: x.deficit !== null ? Math.round(x.deficit) : null, steps: x.steps, sleep: x.sleep, workout: x.workout })),
       weight_analysis: wa.lines
     };
   }
@@ -212,7 +216,7 @@ const store = {
 };
 const S = {
   conn: store.get('xiva_conn', null), D: store.get('xiva_data', null), q: store.get('xiva_q', []),
-  tab: 'today', date: todayKey(), est: null, busy: false, online: true, ob: 0, obVals: {}, chatBusy: false, installEvt: null, tip: {}
+  tab: 'today', date: todayKey(), est: null, busy: false, online: true, ob: 0, obVals: {}, chatBusy: false, installEvt: null, tip: {}, dirty: {}
 };
 function emptyData() { return { profile: {}, days: [], foods: [], favorites: [], chat: [], memory: [], gemini: false }; }
 function saveData() { store.set('xiva_data', S.D); }
@@ -394,33 +398,47 @@ function setDay(k, f, v, now) {
   const go = () => { const x = pending[k]; delete pending[k]; enqueue('saveDay', [k, x]); };
   if (now) go(); else dayTimers[k] = setTimeout(go, 700);
 }
+function heroHTML() {
+  const D = S.D, p = P(), k = S.date, t = L.targets(D, p, k), it = L.intake(D, k) || { kcal: 0, protein: 0, carb: 0, fiber: 0 };
+  const def = L.deficit(D, p, k), e = L.expenditure(D, p, k), isToday = k === todayKey();
+  const mac = (label, v, tgt) => `<div class="kv"><span class="muted">${label}</span><b>${fa(Math.round(v))} <span class="muted sm" style="font-weight:400">از ${tgt ? fa(tgt) : '—'} گرم</span></b></div>
+    <div class="bar w"><i style="width:${tgt ? Math.min(100, v / tgt * 100) : 0}%"></i></div>`;
+  const notes = [];
+  if (isToday && def !== null && new Date().getHours() < 21) notes.push('کسری تا آخر شب کم می‌شود؛ عدد فعلی یعنی اگر دیگر چیزی نخوری.');
+  if (e && e.method === 'estimate' && isToday) notes.push('با کالری ساعت دقیق‌تر می‌شود.');
+  return `<section class="card hero" id="hero">
+    <div class="row" style="align-items:baseline;gap:8px"><span class="big num">${fa(r10(it.kcal))}</span><span class="of">از ${t.kcal ? fa(t.kcal) : '—'} کالری</span></div>
+    <div class="bar"><i style="width:${t.kcal ? Math.min(100, it.kcal / t.kcal * 100) : 0}%"></i></div>
+    <div class="kv"><span class="muted">کسری ${isToday ? 'امروز' : 'این روز'} (تخمینی)</span>${def !== null ? `<b class="${def >= p.deficit * 0.8 ? 'y' : ''}">${fa(r10(def))}</b>` : `<span class="faint sm">${e ? 'هنوز غذایی ثبت نشده' : 'پروفایل کامل نیست'}</span>`}</div>
+    ${mac('پروتئین', it.protein, t.protein)}${mac('کربوهیدرات', it.carb, t.carb)}${mac('فیبر', it.fiber, t.fiber)}
+    ${notes.length ? `<div class="note">${notes.join(' ')}</div>` : ''}
+  </section>`;
+}
+function updateHero() { const h = $('#hero'); if (h) h.outerHTML = heroHTML(); }
+const saveBtn = (card, filled) => { const ok = !S.dirty[card] && filled; return `<button class="btn ${ok ? 'g' : 'y'} sm save" data-a="save-card" data-v="${card}">${ok ? '✓ ثبت شد' : 'ثبت'}</button>`; };
 function viewToday() {
   const D = S.D, p = P(), k = S.date, t = L.targets(D, p, k), it = L.intake(D, k), d = L.day(D, k);
   const kcal = it ? it.kcal : 0, prot = it ? it.protein : 0, def = L.deficit(D, p, k), e = L.expenditure(D, p, k);
   const w = num(d.weight), scoops = num(d.creatine_scoops) || 0, creG = scoops * p.scoopG;
   const installCard = S.installEvt && !store.get('xiva_install_off', false) ? `<div class="card row"><div style="flex:1"><b>XIVA را نصب کن</b><div class="note" style="margin:0">آیکون روی صفحه اصلی، باز شدن سریع و تمام‌صفحه</div></div><button class="btn y sm" data-a="install">نصب</button><button class="icon" data-a="install-off" aria-label="بستن">✕</button></div>` : '';
-  const hero = `<section class="card hero">
-    <div class="row" style="align-items:baseline;gap:8px"><span class="big num">${fa(r10(kcal))}</span><span class="of">از ${t.kcal ? fa(t.kcal) : '—'} کالری</span></div>
-    <div class="bar"><i style="width:${t.kcal ? Math.min(100, kcal / t.kcal * 100) : 0}%"></i></div>
-    <div class="kv"><span class="muted">کسری امروز (تخمینی)</span>${def !== null ? `<b class="${def >= p.deficit * 0.8 ? 'y' : ''}">${fa(r10(def))}</b>` : `<span class="faint sm">${e ? 'هنوز غذایی ثبت نشده' : 'پروفایل کامل نیست'}</span>`}</div>
-    <div class="kv"><span class="muted">پروتئین</span><b>${fa(Math.round(prot))} <span class="muted sm" style="font-weight:400">از ${fa(t.protein)} گرم</span></b></div>
-    <div class="bar w"><i style="width:${t.protein ? Math.min(100, prot / t.protein * 100) : 0}%"></i></div>
-    ${e && e.method === 'estimate' && k === todayKey() ? '<div class="note">کسری با کالری ساعت دقیق‌تر می‌شود؛ آخر شب واردش کن.</div>' : ''}
-  </section>`;
-  const weight = `<section class="card"><h2>وزن ${k === todayKey() ? 'امروز صبح' : 'این روز'}</h2>
-    <div class="row"><input class="in numin" style="flex:1" inputmode="decimal" data-f="weight" value="${isN(w) ? toFa(w) : ''}" placeholder="${isN(L.weightOn(D, addDays(k, -1))) ? toFa(L.weightOn(D, addDays(k, -1))) : 'کیلو'}" aria-label="وزن به کیلو"><span class="muted">کیلو</span></div>
+  const hero = heroHTML();
+  const weight = `<section class="card" data-card="weight"><h2>وزن ${k === todayKey() ? 'امروز صبح' : 'این روز'}</h2>
+    <div class="row"><input class="in numin" style="flex:1" inputmode="decimal" data-f="weight" value="${isN(w) ? toFa(w) : ''}" placeholder="${isN(L.weightOn(D, addDays(k, -1))) ? toFa(L.weightOn(D, addDays(k, -1))) : 'کیلو'}" aria-label="وزن به کیلو"><span class="muted">کیلو</span>${saveBtn('weight', isN(w))}</div>
     ${isN(w) ? weightHint(D, p, k, w) : ''}</section>`;
-  const favs = D.favorites.length ? `<div class="favs">${D.favorites.map(f => `<button class="fav" data-a="fav-add" data-id="${esc(f.id)}"><b>+ ${esc(f.name)}</b><span>${fa(num(f.kcal))} کالری · ${fa(num(f.protein), 1)} پروتئین</span></button>`).join('')}</div>` : '';
+  const favs = D.favorites.length ? `<div class="favs">${D.favorites.map(f => `<button class="fav" data-a="fav-add" data-id="${esc(f.id)}"><b>+ ${esc(f.name)}</b><span>${fa(num(f.kcal))} کالری · ${fa(num(f.protein))} پروتئین</span></button>`).join('')}</div>` : '';
   const est = S.est ? `<div class="est">${S.est.items.map((x, i) => `<div class="erow"><div class="eh"><div class="t"><b>${esc(x.name)}</b><span>${esc(x.amount)}</span></div>
       <button class="icon" data-a="est-del" data-v="${i}" aria-label="حذف">✕</button></div>
       <div class="ein"><label>کالری<input inputmode="numeric" data-e="${i}.kcal" value="${toFa(Math.round(x.kcal))}"></label>
-      <label>پروتئین (گرم)<input inputmode="decimal" data-e="${i}.protein" value="${toFa(x.protein)}"></label></div></div>`).join('') || '<p class="muted">چیزی تشخیص داده نشد.</p>'}
+      <label>پروتئین<input inputmode="decimal" data-e="${i}.protein" value="${toFa(x.protein)}"></label>
+      <label>کربوهیدرات<input inputmode="decimal" data-e="${i}.carb" value="${toFa(x.carb || 0)}"></label>
+      <label>فیبر<input inputmode="decimal" data-e="${i}.fiber" value="${toFa(x.fiber || 0)}"></label></div></div>`).join('') || '<p class="muted">چیزی تشخیص داده نشد.</p>'}
       ${S.est.note ? `<div class="note">${esc(S.est.note)}</div>` : ''}
       <div class="row" style="margin:12px 0 8px"><button class="btn y" data-a="est-save" ${S.est.items.length ? '' : 'disabled'}>ثبت ${S.est.items.length ? '(' + fa(r10(S.est.items.reduce((s, x) => s + (num(x.kcal) || 0), 0))) + ' کالری)' : ''}</button><button class="btn g sm" data-a="est-cancel">لغو</button></div></div>` : '';
   const foods = L.foods(D, k);
   const favNames = new Set(D.favorites.map(f => f.name));
-  const list = foods.length ? foods.map(f => `<div class="food"><div class="t"><b>${esc(f.name)}</b><span>${esc(f.amount)}${f.time ? ' · ' + toFa(f.time) : ''}</span></div>
-      <div class="k">${fa(num(f.kcal))}<div class="xs muted" style="font-weight:400;text-align:left">${fa(num(f.protein), 1)} پ</div></div>
+  const list = foods.length ? foods.map(f => `<div class="food"><div class="t"><b>${esc(f.name)}</b><span>${esc(f.amount)}${f.time ? ' · ' + toFa(f.time) : ''}</span>
+      <span class="mac">پروتئین ${fa(num(f.protein))} · کربو ${fa(num(f.carb))} · فیبر ${fa(num(f.fiber), 1)}</span></div>
+      <div class="k">${fa(num(f.kcal))}<div class="xs muted" style="font-weight:400;text-align:left">کالری</div></div>
       <button class="icon ${favNames.has(f.name) ? 'on' : ''}" data-a="fav-toggle" data-id="${esc(f.id)}" aria-label="همیشگی">★</button>
       <button class="icon" data-a="food-del" data-id="${esc(f.id)}" aria-label="حذف">✕</button></div>`).join('') : '';
   const food = `<section class="card"><h2>${k === todayKey() ? 'امروز چی خوردی؟' : 'این روز چی خوردی؟'}</h2>${favs}
@@ -431,12 +449,14 @@ function viewToday() {
     <div class="step"><button data-a="cre" data-v="-1" aria-label="کم">−</button><span class="v num">${toFa(scoops)}</span><button data-a="cre" data-v="1" aria-label="زیاد">+</button></div>
     <div style="flex:1;text-align:left"><b class="num" style="font-size:24px">${fa(creG, 1)} گرم</b><div class="sm ${creG >= p.creTarget ? 'y' : 'muted'}">${creG >= p.creTarget ? 'کامل شد ✓' : 'هدف ' + fa(p.creTarget) + ' گرم'}</div></div></div>
     <div class="note">هر پیمانه ${fa(p.scoopG, 1)} گرم</div></section>`;
-  const watch = `<section class="card"><h2>از ساعت</h2><div class="grid2">
-    ${[['steps', 'قدم', 'numeric'], ['kcal_watch', p.watchType === 'total' ? 'کالری کل' : 'کالری فعالیت', 'numeric'], ['sleep_h', 'خواب (ساعت)', 'decimal'], ['rhr', 'ضربان استراحت', 'numeric']].map(([f, l, m]) =>
-      `<div class="field"><label>${l}</label><input class="in numin" style="font-size:22px" inputmode="${m}" data-f="${f}" value="${isN(num(d[f])) ? toFa(num(d[f])) : ''}" placeholder="—"></div>`).join('')}</div></section>`;
+  const wf = ['steps', 'kcal_watch', 'sleep_h', 'rhr'].some(f => isN(num(d[f])));
+  const watch = `<section class="card" data-card="watch"><h2>از ساعت</h2><div class="grid2">
+    ${[['steps', 'قدم', 'numeric'], ['kcal_watch', p.watchType === 'total' ? 'کالری کل' : 'کالری فعالیت', 'numeric'], ['sleep_h', 'خواب دیشب (ساعت)', 'decimal'], ['rhr', 'ضربان استراحت', 'numeric']].map(([f, l, m]) =>
+      `<div class="field"><label>${l}</label><input class="in numin" style="font-size:22px" inputmode="${m}" data-f="${f}" value="${isN(num(d[f])) ? toFa(num(d[f])) : ''}" placeholder="—"></div>`).join('')}</div>
+    <div style="margin-top:12px">${saveBtn('watch', wf).replace('btn ', 'btn full ')}</div></section>`;
   const wt = d.workout_type || '';
-  const work = `<section class="card"><h2>تمرین</h2><div class="chips">${['باشگاه', 'دویدن', 'پیاده‌روی', 'تمرین خانگی', 'سایر'].map(x => `<button class="chip ${wt === x ? 'on' : ''}" data-a="wt" data-v="${x}">${x}</button>`).join('')}</div>
-    ${wt ? `<div class="row" style="margin-top:12px"><input class="in numin" style="flex:1" inputmode="numeric" data-f="workout_min" value="${isN(num(d.workout_min)) ? toFa(num(d.workout_min)) : ''}" placeholder="چند دقیقه؟"><span class="muted">دقیقه</span></div>` : '<div class="note">امروز تمرین نکردی؟ اشکال ندارد؛ چیزی انتخاب نکن.</div>'}</section>`;
+  const work = `<section class="card" data-card="work"><h2>تمرین</h2><div class="chips">${['باشگاه', 'دویدن', 'پیاده‌روی', 'تمرین خانگی', 'سایر'].map(x => `<button class="chip ${wt === x ? 'on' : ''}" data-a="wt" data-v="${x}">${x}</button>`).join('')}</div>
+    ${wt ? `<div class="row" style="margin-top:12px"><input class="in numin" style="flex:1" inputmode="numeric" data-f="workout_min" value="${isN(num(d.workout_min)) ? toFa(num(d.workout_min)) : ''}"  placeholder="چند دقیقه؟"><span class="muted">دقیقه</span>${saveBtn('work', isN(num(d.workout_min)))}</div>` : '<div class="note">امروز تمرین نکردی؟ اشکال ندارد؛ چیزی انتخاب نکن.</div>'}</section>`;
   return top(true) + installCard + hero + weight + food + cre + watch + work;
 }
 function weightHint(D, p, k, w) {
@@ -452,7 +472,10 @@ function weightHint(D, p, k, w) {
 function viewTrend() {
   const D = S.D, p = P(), k = todayKey(), t = L.targets(D, p, k), l7 = L.last7(D, p, k), wa = L.weightAnalysis(D, p, k);
   const labels = l7.map(x => WEEK1[parseKey(x.date).getUTCDay()]);
-  const kc = l7.map(x => x.kcal), pr = l7.map(x => x.protein), ws = l7.map(x => x.weight);
+  const kc = l7.map(x => x.kcal), pr = l7.map(x => x.protein), ws = l7.map(x => x.weight), cb = l7.map(x => x.carb), fb = l7.map(x => x.fiber);
+  const gChart = (title, vals, tgt, id) => `<section class="card chart"><div class="cap"><h2>${title}</h2><b>${vals.some(isN) ? fa(Math.round(mean(vals.filter(isN)))) + ' گرم' : '—'}</b></div>
+    ${vals.some(isN) ? barChart(vals, labels, tgt, l7, id, 'گرم') : '<p class="muted">هنوز داده‌ای نیست.</p>'}<div class="tip" id="tip-${id}"></div>
+    <div class="note">خط سفید: هدف ${fa(tgt)} گرم</div></section>`;
   const defs = l7.map(x => x.deficit).filter(isN), avgDef = mean(defs);
   const avgK = mean(kc.filter(v => v !== null));
   return top(false) + `<div class="date"><div><h1>هفت روز اخیر</h1><div class="sub">${esc(jalShort(addDays(k, -6)))} تا ${esc(jalShort(k))}</div></div></div>
@@ -462,9 +485,7 @@ function viewTrend() {
   <section class="card chart"><div class="cap"><h2>کالری دریافتی</h2><b>${isN(avgK) ? fa(r10(avgK)) : '—'}</b></div>
     ${kc.some(isN) ? barChart(kc, labels, t.kcal, l7, 'k', 'کالری') : '<p class="muted">هنوز غذایی ثبت نشده.</p>'}<div class="tip" id="tip-k"></div>
     <div class="note">خط سفید: هدف روزانه ${fa(t.kcal)}${isN(avgDef) && defs.length >= 2 ? ` · میانگین کسری ${fa(r50(avgDef))} کالری؛ یعنی حدود ${fa(avgDef * 7 / 7700, 1)} کیلو در هفته (تخمینی)` : ''}</div></section>
-  <section class="card chart"><div class="cap"><h2>پروتئین</h2><b>${pr.some(isN) ? fa(Math.round(mean(pr.filter(isN)))) + ' گرم' : '—'}</b></div>
-    ${pr.some(isN) ? barChart(pr, labels, t.protein, l7, 'p', 'گرم') : '<p class="muted">هنوز داده‌ای نیست.</p>'}<div class="tip" id="tip-p"></div>
-    <div class="note">خط سفید: هدف ${fa(t.protein)} گرم</div></section>`;
+  ${gChart('پروتئین', pr, t.protein, 'p')}${gChart('کربوهیدرات', cb, t.carb, 'c')}${gChart('فیبر', fb, t.fiber, 'f')}`;
 }
 const CW = 340, CH = 170, PL = 34, PR = 6, PT = 14, PB = 26;
 function nice(min, max) {
@@ -587,7 +608,7 @@ function saveProfileField(k, v) {
 }
 const A = {
   tab(el, v) { S.tab = v; render(); window.scrollTo(0, 0); },
-  day(el, v) { const n = +v; const t = todayKey(); S.date = addDays(S.date, n); if (S.date > t) S.date = t; S.est = null; render(); },
+  day(el, v) { const n = +v; const t = todayKey(); S.date = addDays(S.date, n); if (S.date > t) S.date = t; S.est = null; S.dirty = {}; render(); },
   async connect() {
     const c = decodeConn($('#code').value);
     if (!c) { toast('کد اتصال درست نیست؛ دوباره از Sheets کپی کن.', 'err'); return; }
@@ -611,7 +632,7 @@ const A = {
   'est-save'() {
     const now = new Date(), time = pad(now.getHours()) + ':' + pad(now.getMinutes());
     const items = S.est.items.map(x => ({ id: uid('F'), date: S.date, time: S.date === todayKey() ? time : '', text: S.est.text, name: x.name, amount: x.amount,
-      kcal: Math.round(num(x.kcal) || 0), protein: num(x.protein) || 0, carb: num(x.carb) || 0, fat: num(x.fat) || 0, source: 'gemini' }));
+      kcal: Math.round(num(x.kcal) || 0), protein: num(x.protein) || 0, carb: num(x.carb) || 0, fat: num(x.fat) || 0, fiber: num(x.fiber) || 0, source: 'gemini' }));
     S.D.foods.push(...items); saveData(); enqueue('addFoods', [items]);
     S.est = null; S.foodDraft = ''; render();
     toast('ثبت شد');
@@ -620,19 +641,26 @@ const A = {
     const f = S.D.favorites.find(x => x.id === id); if (!f) return;
     const now = new Date();
     const it = { id: uid('F'), date: S.date, time: S.date === todayKey() ? pad(now.getHours()) + ':' + pad(now.getMinutes()) : '', text: '', name: f.name, amount: f.amount,
-      kcal: num(f.kcal) || 0, protein: num(f.protein) || 0, carb: num(f.carb) || 0, fat: num(f.fat) || 0, source: 'fav' };
+      kcal: num(f.kcal) || 0, protein: num(f.protein) || 0, carb: num(f.carb) || 0, fat: num(f.fat) || 0, fiber: num(f.fiber) || 0, source: 'fav' };
     S.D.foods.push(it); saveData(); enqueue('addFoods', [[it]]); render(); toast(f.name + ' اضافه شد');
   },
   'fav-toggle'(el, v, id) {
     const f = S.D.foods.find(x => x.id === id); if (!f) return;
     const ex = S.D.favorites.find(x => x.name === f.name);
     if (ex) { S.D.favorites = S.D.favorites.filter(x => x !== ex); enqueue('deleteFavorite', [ex.id]); toast('از همیشگی‌ها برداشته شد'); }
-    else { const fv = { id: uid('V'), name: f.name, amount: f.amount, kcal: f.kcal, protein: f.protein, carb: f.carb, fat: f.fat }; S.D.favorites.push(fv); enqueue('addFavorite', [fv]); toast('به همیشگی‌ها اضافه شد؛ دفعه بعد با یک لمس'); }
+    else { const fv = { id: uid('V'), name: f.name, amount: f.amount, kcal: f.kcal, protein: f.protein, carb: f.carb, fat: f.fat, fiber: f.fiber }; S.D.favorites.push(fv); enqueue('addFavorite', [fv]); toast('به همیشگی‌ها اضافه شد؛ دفعه بعد با یک لمس'); }
     saveData(); render();
   },
   'food-del'(el, v, id) { S.D.foods = S.D.foods.filter(x => x.id !== id); saveData(); enqueue('deleteFood', [id]); render(); },
   cre(el, v) { const d = L.day(S.D, S.date); setDay(S.date, 'creatine_scoops', Math.max(0, (num(d.creatine_scoops) || 0) + +v)); render(); },
   wt(el, v) { const d = L.day(S.D, S.date); setDay(S.date, 'workout_type', d.workout_type === v ? '' : v); if (d.workout_type === '') setDay(S.date, 'workout_min', null); render(); },
+  'save-card'(el, card) {
+    const sec = el.closest('[data-card]'); let ok = true;
+    $$('[data-f]', sec).forEach(i => { if (!saveField(i)) ok = false; });
+    flushDay(S.date);
+    if (!ok) return;
+    S.dirty[card] = false; render(); toast('ثبت شد ✓');
+  },
   tip(el) { const t = $('#tip-' + el.dataset.c); if (t) t.textContent = el.dataset.v; },
   sugg(el, v) { sendChat(v); },
   send() { const ta = $('#msg'); const t = ta.value; ta.value = ''; ta.style.height = 'auto'; sendChat(t); },
@@ -652,16 +680,39 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.f) {
-    const f = el.dataset.f, v = num(el.value);
-    const lim = { weight: [25, 350], steps: [0, 150000], kcal_watch: [0, 8000], sleep_h: [0, 24], rhr: [25, 220], workout_min: [0, 600] }[f];
-    if (v !== null && lim && (v < lim[0] || v > lim[1])) { toast('عدد نامعتبر است', 'err'); render(); return; }
-    setDay(S.date, f, v === null ? null : (f === 'weight' || f === 'sleep_h' ? Math.round(v * 10) / 10 : Math.round(v)));
-    render(); return;
+    // ذخیره خودکار بدون رندر کامل (تا لمس دکمه «ثبت» از دست نرود)
+    if (saveField(el)) {
+      updateHero();
+      const sec = el.closest('[data-card]');
+      if (sec && !$$('[data-f]', sec).some(i => i !== el && i.dataset.changed)) { S.dirty[sec.dataset.card] = false; const b = $('.save', sec); if (b) { b.className = b.className.replace(' y ', ' g '); b.textContent = '✓ ثبت شد'; } }
+    }
+    return;
   }
   if (el.dataset.e) { const [i, k] = el.dataset.e.split('.'); S.est.items[+i][k] = num(el.value) || 0; render(); return; }
   if (el.dataset.p) { const k = el.dataset.p; saveProfileField(k, k === 'name' ? el.value.trim() : (num(el.value) === null ? '' : num(el.value))); render(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'foodtext') S.foodDraft = e.target.value; });
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.id === 'foodtext') S.foodDraft = el.value;
+  if (el.dataset.f) {
+    el.dataset.changed = '1';
+    const sec = el.closest('[data-card]');
+    if (sec) { S.dirty[sec.dataset.card] = true; const b = $('.save', sec); if (b) { b.className = b.className.replace(' g ', ' y '); b.textContent = 'ثبت'; } }
+  }
+});
+const LIMITS = { weight: [25, 350], steps: [0, 150000], kcal_watch: [0, 8000], sleep_h: [0, 24], rhr: [25, 220], workout_min: [0, 600] };
+/** مقدار یک فیلد روز را بررسی و ذخیره می‌کند؛ false یعنی نامعتبر */
+function saveField(el) {
+  const f = el.dataset.f, v = num(el.value), lim = LIMITS[f];
+  if (v !== null && lim && (v < lim[0] || v > lim[1])) { toast('عدد ' + (el.closest('.field') ? $('label', el.closest('.field')).textContent : '') + ' نامعتبر است', 'err'); el.focus(); return false; }
+  const val = v === null ? null : (f === 'weight' || f === 'sleep_h' ? Math.round(v * 10) / 10 : Math.round(v));
+  const cur = num(L.day(S.D, S.date)[f]);
+  delete el.dataset.changed;
+  if (cur === val) return true;
+  setDay(S.date, f, val);
+  return true;
+}
+function flushDay(k) { if (pending[k]) { clearTimeout(dayTimers[k]); const x = pending[k]; delete pending[k]; enqueue('saveDay', [k, x]); } }
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'obv') { e.preventDefault(); obNext(); }
   if (e.key === 'Enter' && e.target.id === 'msg' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); A.send(); }

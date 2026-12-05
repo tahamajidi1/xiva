@@ -1,5 +1,5 @@
 /* XIVA service worker: فقط فایل‌های خود اپ را کش می‌کند؛ درخواست‌های داده (Apps Script) دست نمی‌خورند. */
-const CACHE = 'xiva-2.0.0';
+const CACHE = 'xiva-2.1.0';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
   'fonts/IRANYekanX-Regular.woff2', 'fonts/IRANYekanX-Medium.woff2', 'fonts/IRANYekanX-Bold.woff2', 'fonts/IRANYekanX-Black.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
