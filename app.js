@@ -5,7 +5,7 @@
  * ===================================================================== */
 'use strict';
 (function () {
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 
 /* ---------------- ابزار عمومی ---------------- */
 const FA = '۰۱۲۳۴۵۶۷۸۹';
@@ -92,7 +92,8 @@ const L = {
       startW: num(p.start_weight), goalW: num(p.goal_weight), activity: ACT[p.activity] ? p.activity : 'low',
       perKg: num(p.protein_per_kg) || 1.8, deficit: isN(num(p.deficit)) ? num(p.deficit) : 500,
       scoopG: num(p.creatine_scoop_g) || 5, creTarget: num(p.creatine_target_g) || 5,
-      watchType: p.watch_kcal_type === 'total' ? 'total' : 'active', onboarded: p.onboarded === 'yes'
+      watchType: p.watch_kcal_type === 'total' ? 'total' : 'active', onboarded: p.onboarded === 'yes',
+      stepsT: num(p.steps_target) || 7000, why: p.why || '', identity: p.identity || ''
     };
   },
   day(D, k) { return D.days.find(d => d.date === k) || {}; },
@@ -147,13 +148,16 @@ const L = {
     if (!e || !i) return null;
     return e.total - i.kcal;
   },
-  last7(D, p, k) {
+  last7(D, p, k, n) {
     const out = [];
-    for (let i = 6; i >= 0; i--) {
+    for (let i = (n || 7) - 1; i >= 0; i--) {
       const key = addDays(k, -i), d = L.day(D, key), it = L.intake(D, key), e = L.expenditure(D, p, key);
       out.push({ date: key, kcal: it ? it.kcal : null, protein: it ? it.protein : null, carb: it ? it.carb : null, fiber: it ? it.fiber : null, weight: num(d.weight), out: e && it ? e.total : null,
         deficit: e && it ? e.total - it.kcal : null, steps: num(d.steps), sleep: num(d.sleep_h), creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null,
-        workout: d.workout_type ? d.workout_type + (num(d.workout_min) ? ' ' + num(d.workout_min) + 'دقیقه' : '') : null });
+        workout: d.workout_type ? d.workout_type + (num(d.workout_min) ? ' ' + num(d.workout_min) + 'دقیقه' : '') : null,
+        energy: num(d.energy), mood: num(d.mood), stress: num(d.stress), craving: num(d.craving), win: d.win || null, lesson: d.lesson || null,
+        intention: d.intention || null, intention_done: d.intention_done === 'yes', urges: num(d.urges), urges_passed: num(d.urges_passed),
+        wins: L.winCount(D, p, key) });
     }
     return out;
   },
@@ -179,7 +183,7 @@ const L = {
       else if (pct <= -0.2) res.lines.push('نسبت به هفته قبل ' + ch + ' کیلو کمتر شده؛ روند کاهش خوب و پایدار است.');
       else if (pct < 0.2) res.lines.push('وزن نسبت به هفته قبل تقریباً ثابت مانده (' + fa(res.weekly, 1) + ' کیلو).');
       else res.lines.push('نسبت به هفته قبل ' + ch + ' کیلو بیشتر شده.');
-      const defs = L.last7(D, p, k).map(x => x.deficit).filter(isN);
+      const defs = L.last7(D, p, k).filter(x => x.date < todayKey()).map(x => x.deficit).filter(isN);
       if (defs.length >= 4) {
         const avgDef = mean(defs);
         res.avgDeficit = avgDef;
@@ -194,6 +198,53 @@ const L = {
     if (creDays.length && diffDays(k, creDays[0]) <= 28) res.lines.push('کراتین را تازه شروع کرده‌ای؛ در چند هفته اول معمولاً بدن کمی آب بیشتری نگه می‌دارد و ممکن است وزن تا حدود ۱ تا ۲ کیلو بالاتر نشان دهد. این چربی نیست.');
     return res;
   },
+  /** رده کالری روز به‌جای عدد دقیق */
+  zone(kcal, tgt, isToday) {
+    if (!tgt) return { id: 'na', text: '—' };
+    const r = kcal / tgt;
+    if (!kcal) return { id: 'under', text: 'هنوز چیزی ثبت نشده' };
+    if (r < 0.8) return { id: 'under', text: isToday ? 'جا داری' : 'کم خوردی' };
+    if (r <= 1.1) return { id: 'in', text: 'در محدوده' };
+    if (r <= 1.25) return { id: 'over', text: 'کمی بالا' };
+    return { id: 'high', text: 'بالاتر از برنامه' };
+  },
+  /** ۵ بُرد رفتاری روز */
+  wins(D, p, k) {
+    const d = L.day(D, k), t = L.targets(D, p, k), it = L.intake(D, k), isToday = k === todayKey();
+    const steps = num(d.steps), sl = num(d.sleep_h), pr = it ? it.protein : 0, cg = (num(d.creatine_scoops) || 0) * p.scoopG;
+    const z = L.zone(it ? it.kcal : 0, t.kcal, isToday);
+    return [
+      { id: 'sleep', label: 'خواب', done: isN(sl) && sl >= 7, has: isN(sl), status: isN(sl) ? fa(sl, 1) + ' ساعت' : 'ثبت نشده', go: 'watch' },
+      { id: 'move', label: 'حرکت', done: (isN(steps) && steps >= p.stepsT) || !!d.workout_type, has: isN(steps) || !!d.workout_type,
+        status: d.workout_type ? d.workout_type + (num(d.workout_min) ? ' · ' + fa(num(d.workout_min)) + ' دقیقه' : '') : isN(steps) ? fa(steps) + ' از ' + fa(p.stepsT) + ' قدم' : 'ثبت نشده', go: 'watch' },
+      { id: 'protein', label: 'پروتئین', done: !!t.protein && pr >= t.protein * 0.8, has: !!it, status: fa(Math.round(pr)) + ' از ' + fa(t.protein) + ' گرم', go: 'food' },
+      { id: 'fuel', label: 'سوخت', done: z.id === 'in', has: !!it, status: z.text, go: 'food' },
+      { id: 'cre', label: 'کراتین', done: cg >= p.creTarget, has: cg > 0, status: cg ? fa(cg, 1) + ' گرم' : 'هنوز نه', go: 'cre' }
+    ];
+  },
+  winCount(D, p, k) { const w = L.wins(D, p, k); return w.some(x => x.has) ? w.filter(x => x.done).length : null; },
+  /** الگوهای ساده از ۲۸ روز اخیر؛ فقط وقتی داده کافی و اختلاف معنی‌دار است */
+  patterns(D, p, k) {
+    const rows = [];
+    for (let i = 1; i <= 28; i++) {
+      const key = addDays(k, -i), d = L.day(D, key), it = L.intake(D, key);
+      rows.push({ kcal: it && it.kcal > 600 ? it.kcal : null, sleep: num(d.sleep_h), stress: num(d.stress), mood: num(d.mood), energy: num(d.energy), craving: num(d.craving), workout: !!d.workout_type, steps: num(d.steps) });
+    }
+    const cmp = (A, B, f) => { const a = A.map(f).filter(isN), b = B.map(f).filter(isN); return a.length >= 2 && b.length >= 2 ? mean(a) - mean(b) : null; };
+    const short = rows.filter(r => isN(r.sleep) && r.sleep < 6.5), good = rows.filter(r => isN(r.sleep) && r.sleep >= 7);
+    const out = [];
+    let x = cmp(short, good, r => r.kcal);
+    if (x !== null && x >= 150) out.push('روزهایی که کمتر از ۶٫۵ ساعت خوابیدی، حدود ' + fa(r50(x)) + ' کالری بیشتر خوردی. خواب برای تو اهرم غذاست.');
+    x = cmp(short, good, r => r.craving);
+    if (x !== null && x >= 0.8) out.push('بعد از شب‌های کم‌خوابی، هوست به‌طور میانگین ' + fa(x, 1) + ' نمره بالاتر بوده.');
+    x = cmp(rows.filter(r => r.stress >= 4), rows.filter(r => isN(r.stress) && r.stress <= 2), r => r.kcal);
+    if (x !== null && x >= 150) out.push('روزهای پراسترس حدود ' + fa(r50(x)) + ' کالری بیشتر خوردی. استرس برای تو محرک خوردن است.');
+    x = cmp(rows.filter(r => r.workout), rows.filter(r => !r.workout), r => r.mood);
+    if (x !== null && x >= 0.5) out.push('روزهایی که تمرین کردی، حالت ' + fa(x, 1) + ' نمره بهتر بوده.');
+    x = cmp(rows.filter(r => r.workout), rows.filter(r => !r.workout), r => r.energy);
+    if (x !== null && x >= 0.5) out.push('روزهای تمرین، انرژی‌ات ' + fa(x, 1) + ' نمره بالاتر بوده.');
+    return out.slice(0, 3);
+  },
   mentorContext(D, p, k) {
     const t = L.targets(D, p, k), it = L.intake(D, k), d = L.day(D, k), e = L.expenditure(D, p, k), wa = L.weightAnalysis(D, p, k);
     return {
@@ -202,8 +253,13 @@ const L = {
       today: { kcal_in: it ? Math.round(it.kcal) : null, protein_g: it ? Math.round(it.protein) : null, carb_g: it ? Math.round(it.carb) : null, fiber_g: it ? Math.round(it.fiber) : null, foods: L.foods(D, k).map(f => f.name + ' (' + f.amount + ')'),
         est_burn: e ? Math.round(e.total) : null, deficit_est: L.deficit(D, p, k) !== null ? Math.round(L.deficit(D, p, k)) : null, weight: num(d.weight),
         creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null, steps: num(d.steps), sleep_last_night_h: num(d.sleep_h), rhr: num(d.rhr),
-        workout: d.workout_type || null, workout_min: num(d.workout_min) },
-      last7: L.last7(D, p, k).map(x => ({ date: jalShort(x.date), kcal: x.kcal !== null ? Math.round(x.kcal) : null, protein: x.protein !== null ? Math.round(x.protein) : null, carb: x.carb !== null ? Math.round(x.carb) : null, fiber: x.fiber !== null ? Math.round(x.fiber) : null, weight: x.weight, deficit: x.deficit !== null ? Math.round(x.deficit) : null, steps: x.steps, sleep: x.sleep, workout: x.workout })),
+        workout: d.workout_type || null, workout_min: num(d.workout_min), note: 'کالری و کسری امروز تا این لحظه است، نه کل روز',
+        intention: d.intention || null, if_then_plan: d.plan_if || null, intention_done: d.intention_done === 'yes',
+        wins: L.wins(D, p, k).map(w => w.label + ': ' + (w.done ? 'بله' : 'نه') + ' (' + w.status + ')'),
+        checkin: { energy: num(d.energy), mood: num(d.mood), stress: num(d.stress), craving: num(d.craving), win: d.win || null, lesson: d.lesson || null },
+        urges: num(d.urges), urges_passed: num(d.urges_passed) },
+      patterns: L.patterns(D, p, k),
+      last7: L.last7(D, p, k).map(x => ({ date: jalShort(x.date), kcal: x.kcal !== null ? Math.round(x.kcal) : null, protein: x.protein !== null ? Math.round(x.protein) : null, carb: x.carb !== null ? Math.round(x.carb) : null, fiber: x.fiber !== null ? Math.round(x.fiber) : null, weight: x.weight, deficit: x.deficit !== null ? Math.round(x.deficit) : null, steps: x.steps, sleep: x.sleep, workout: x.workout, wins: x.wins, energy: x.energy, mood: x.mood, stress: x.stress, craving: x.craving, win: x.win })),
       weight_analysis: wa.lines
     };
   }
@@ -283,8 +339,10 @@ function render() {
   if (!S.conn) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = viewConnect(); return; }
   if (!S.D) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = `<div class="ob"><div class="logo" style="font-size:40px">XIVA<i></i></div><p class="muted" style="margin-top:24px">در حال دریافت اطلاعات…</p></div>`; return; }
   if (!P().onboarded) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = viewOnboarding(); const f = $('.ob input'); if (f && !('ontouchstart' in window)) f.focus(); return; }
+  if (S.urge) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = viewUrge(); urgeTick(); return; }
+  stopUrgeTimer();
   nav.classList.remove('hidden');
-  nav.innerHTML = [['today', 'امروز'], ['trend', 'روند'], ['mentor', 'منتور'], ['me', 'من']].map(([id, t]) =>
+  nav.innerHTML = [['today', 'امروز'], ['trend', 'مسیر'], ['mentor', 'منتور'], ['me', 'من']].map(([id, t]) =>
     `<button data-a="tab" data-v="${id}" class="${S.tab === id ? 'on' : ''}" aria-label="${t}">${svg(id)}${t}</button>`).join('');
   comp.classList.toggle('hidden', S.tab !== 'mentor');
   app.innerHTML = ({ today: viewToday, trend: viewTrend, mentor: viewMentor, me: viewMe })[S.tab]();
@@ -335,6 +393,8 @@ const OB = [
   { key: 'goal_weight', q: 'وزن هدفت؟', h: 'اگر هنوز نمی‌دانی، خالی بگذار.', type: 'num', unit: 'کیلو', min: 30, max: 300, dec: true, optional: true },
   { key: 'activity', q: 'روزهات بدون ورزش چقدر تحرک داره؟', type: 'choice', opts: [['low', 'کم‌تحرک', 'بیشتر پشت میز یا نشسته'], ['mid', 'متوسط', 'ترکیبی از نشسته و راه رفتن'], ['high', 'زیاد', 'بیشتر روز سرپا یا در حرکت']] },
   { key: 'creatine_scoop_g', q: 'هر پیمانه کراتینت چند گرمه؟', h: 'روی قوطی نوشته شده. اگر نمی‌دانی، ۵ بماند.', type: 'num', unit: 'گرم', min: 1, max: 20, dec: true, def: 5 },
+  { key: 'why', q: 'چرا این تغییر برات مهمه؟', h: 'دلیل واقعی، نه کتابی. روزهای سخت همین جمله نگهت می‌داره.', type: 'text', optional: true, ph: 'مثلاً: انرژی بیشتر برای کار و خانواده' },
+  { key: 'identity', q: 'می‌خوای چه آدمی باشی؟', h: 'یک جمله که با «من کسی هستم که…» شروع شود. رفتارها به هویت وصل شوند، می‌مانند.', type: 'text', optional: true, ph: 'من کسی هستم که به بدنش مثل کسب‌وکارش اهمیت می‌دهد' },
   { key: 'summary' }
 ];
 function viewOnboarding() {
@@ -352,7 +412,7 @@ function viewOnboarding() {
       <div class="grow"></div><button class="btn y" data-a="ob-finish" style="margin-top:20px">شروع</button>${back}</div>`;
   }
   let body = '';
-  if (st.type === 'text') body = `<input class="in" id="obv" value="${esc(v[st.key] || '')}" autocomplete="off">`;
+  if (st.type === 'text') body = `<input class="in" id="obv" value="${esc(v[st.key] || '')}" placeholder="${esc(st.ph || '')}" autocomplete="off">`;
   if (st.type === 'num') body = `<div class="unit"><input class="in numin" id="obv" inputmode="decimal" value="${esc(v[st.key] != null && v[st.key] !== '' ? toFa(v[st.key]) : (st.def ? toFa(st.def) : ''))}"><span>${st.unit}</span></div>`;
   if (st.type === 'choice') body = `<div class="choice">${st.opts.map(o => `<button data-a="ob-pick" data-v="${o[0]}" class="${v[st.key] === o[0] ? 'on' : ''}">${o[1]}${o[2] ? `<small>${o[2]}</small>` : ''}</button>`).join('')}</div>`;
   return `<div class="ob">${prog}<p class="q">${st.q}</p><p class="h">${st.h || ''}</p>${body}<div class="grow"></div>
@@ -367,7 +427,7 @@ function obNext(val) {
       if (n === null && st.optional) val = '';
       else if (n === null || n < st.min || n > st.max) { toast('عدد بین ' + toFa(st.min) + ' و ' + toFa(st.max) + ' وارد کن', 'err'); return; }
       else val = st.dec ? Math.round(n * 10) / 10 : Math.round(n);
-    } else { val = raw.trim(); if (!val) { toast('این را وارد کن', 'err'); return; } }
+    } else { val = raw.trim(); if (!val && !st.optional) { toast('این را وارد کن', 'err'); return; } }
   }
   S.obVals[st.key] = val;
   S.ob = Math.min(OB.length - 1, S.ob + 1);
@@ -377,7 +437,7 @@ function obFinish() {
   const v = S.obVals, k = todayKey();
   const prof = { name: v.name, sex: v.sex, age: v.age, height: v.height, start_weight: v.weight, goal_weight: v.goal_weight || '', activity: v.activity,
     creatine_scoop_g: v.creatine_scoop_g || 5, creatine_target_g: S.D.profile.creatine_target_g || 5, protein_per_kg: S.D.profile.protein_per_kg || 1.8,
-    deficit: S.D.profile.deficit || 500, watch_kcal_type: S.D.profile.watch_kcal_type || 'active', onboarded: 'yes' };
+    deficit: S.D.profile.deficit || 500, watch_kcal_type: S.D.profile.watch_kcal_type || 'active', why: v.why || '', identity: v.identity || '', onboarded: 'yes' };
   Object.keys(prof).forEach(x => { prof[x] = prof[x] === undefined || prof[x] === null ? '' : String(prof[x]); });
   Object.assign(S.D.profile, prof); saveData();
   enqueue('saveProfile', [prof]);
@@ -398,31 +458,83 @@ function setDay(k, f, v, now) {
   const go = () => { const x = pending[k]; delete pending[k]; enqueue('saveDay', [k, x]); };
   if (now) go(); else dayTimers[k] = setTimeout(go, 700);
 }
+function ringSVG(wins) {
+  const r = 54, C = 2 * Math.PI * r, n = wins.length, gap = 7, seg = C / n - gap;
+  return `<svg viewBox="0 0 140 140" class="ring" aria-hidden="true"><g transform="rotate(-90 70 70)">${wins.map((w, i) =>
+    `<circle cx="70" cy="70" r="${r}" fill="none" stroke="${w.done ? '#FFD400' : '#262626'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${seg} ${C - seg}" stroke-dashoffset="${-(i * C / n) - gap / 2}"/>`).join('')}</g></svg>`;
+}
 function heroHTML() {
-  const D = S.D, p = P(), k = S.date, t = L.targets(D, p, k), it = L.intake(D, k) || { kcal: 0, protein: 0, carb: 0, fiber: 0 };
-  const def = L.deficit(D, p, k), e = L.expenditure(D, p, k), isToday = k === todayKey();
-  const mac = (label, v, tgt) => `<div class="kv"><span class="muted">${label}</span><b>${fa(Math.round(v))} <span class="muted sm" style="font-weight:400">از ${tgt ? fa(tgt) : '—'} گرم</span></b></div>
-    <div class="bar w"><i style="width:${tgt ? Math.min(100, v / tgt * 100) : 0}%"></i></div>`;
-  const notes = [];
-  if (isToday && def !== null && new Date().getHours() < 21) notes.push('کسری تا آخر شب کم می‌شود؛ عدد فعلی یعنی اگر دیگر چیزی نخوری.');
-  if (e && e.method === 'estimate' && isToday) notes.push('با کالری ساعت دقیق‌تر می‌شود.');
-  return `<section class="card hero" id="hero">
-    <div class="row" style="align-items:baseline;gap:8px"><span class="big num">${fa(r10(it.kcal))}</span><span class="of">از ${t.kcal ? fa(t.kcal) : '—'} کالری</span></div>
-    <div class="bar"><i style="width:${t.kcal ? Math.min(100, it.kcal / t.kcal * 100) : 0}%"></i></div>
-    <div class="kv"><span class="muted">کسری ${isToday ? 'امروز' : 'این روز'} (تخمینی)</span>${def !== null ? `<b class="${def >= p.deficit * 0.8 ? 'y' : ''}">${fa(r10(def))}</b>` : `<span class="faint sm">${e ? 'هنوز غذایی ثبت نشده' : 'پروفایل کامل نیست'}</span>`}</div>
-    ${mac('پروتئین', it.protein, t.protein)}${mac('کربوهیدرات', it.carb, t.carb)}${mac('فیبر', it.fiber, t.fiber)}
-    ${notes.length ? `<div class="note">${notes.join(' ')}</div>` : ''}
+  const D = S.D, p = P(), k = S.date, isToday = k === todayKey(), wins = L.wins(D, p, k), n = wins.filter(w => w.done).length;
+  // «هیچ‌وقت دو بار پشت سر هم نه»
+  const yk = addDays(k, -1), yc = L.winCount(D, p, yk);
+  let week = 0, weekHas = 0;
+  for (let i = 0; i < 7; i++) { const c = L.winCount(D, p, addDays(k, -i)); if (c !== null) { weekHas++; if (c >= 3) week++; } }
+  const banner = isToday && yc !== null && yc < 3 && n < 3
+    ? `<div class="banner">دیروز روز سختی بود؛ عیبی ندارد. قانون ما: <b>دو بار پشت سر هم نه.</b> امروز فقط ۳ بُرد کافی است.</div>` : '';
+  return `<section class="card ringcard" id="hero">
+    <div class="ringrow">
+      <div class="ringwrap">${ringSVG(wins)}<div class="ringc"><b>${toFa(n)}</b><span>از ۵ بُرد</span></div></div>
+      <div class="wins">${wins.map(w => `<button class="win ${w.done ? 'on' : ''}" data-a="goto" data-v="${w.go}"><i></i><b>${w.label}</b><span>${esc(w.status)}</span></button>`).join('')}</div>
+    </div>
+    ${banner}
+    ${weekHas ? `<div class="streak"><span>این هفته</span><b>${toFa(week)} روز روی مسیر</b><span class="faint">(روزی با ۳ بُرد یا بیشتر)</span></div>` : ''}
   </section>`;
 }
-function updateHero() { const h = $('#hero'); if (h) h.outerHTML = heroHTML(); }
+function updateHero() { const h = $('#hero'); if (h) h.outerHTML = heroHTML(); const f = $('#fuel'); if (f) f.outerHTML = fuelHTML(); }
 const saveBtn = (card, filled) => { const ok = !S.dirty[card] && filled; return `<button class="btn ${ok ? 'g' : 'y'} sm save" data-a="save-card" data-v="${card}">${ok ? '✓ ثبت شد' : 'ثبت'}</button>`; };
+function identityHTML(p) {
+  if (p.identity) return `<button class="identity" data-a="tab" data-v="me"><span>«${esc(p.identity)}»</span></button>`;
+  if (store.get('xiva_id_off', false)) return '';
+  return `<section class="card idcard"><h2>یک جمله برای خودت</h2>
+    <p class="note" style="margin-top:0">آدم‌ها وقتی رفتار را به هویتشان وصل کنند، بیشتر ادامه می‌دهند.</p>
+    <input class="in" id="id-identity" placeholder="من کسی هستم که…" style="margin-top:8px">
+    <input class="in" id="id-why" placeholder="چرا این تغییر برایم مهم است؟" style="margin-top:10px">
+    <div class="row" style="margin-top:12px"><button class="btn y" data-a="id-save">ثبت</button><button class="btn g sm" data-a="id-off">بعداً</button></div></section>`;
+}
+function focusHTML(d, isToday) {
+  if (S.editFocus || !d.intention) {
+    return `<section class="card focus" id="focus"><h2>${isToday ? 'تمرکز امروز' : 'تمرکز این روز'}</h2>
+      <label class="lbl">مهم‌ترین کاری که ${isToday ? 'امروز' : 'آن روز'} انجام می‌دهی (کار، بدن، زندگی)</label>
+      <input class="in" id="f-int" value="${esc(d.intention || '')}" placeholder="مثلاً: نوشتن سناریوی ویدیوی جدید">
+      <label class="lbl">سخت‌ترین لحظه احتمالی و برنامه‌ات برایش</label>
+      <textarea class="in" id="f-if" rows="2" placeholder="اگر ساعت ۵ عصر هوس شیرینی کردم، آنگاه یک ماست و چای می‌خورم.">${esc(d.plan_if || '')}</textarea>
+      <button class="btn y" data-a="focus-save" style="margin-top:12px">ثبت</button></section>`;
+  }
+  const done = d.intention_done === 'yes';
+  return `<section class="card focus ${done ? 'done' : ''}" id="focus"><div class="row"><h2 style="margin:0;flex:1">تمرکز ${isToday ? 'امروز' : 'این روز'}</h2><button class="link" data-a="focus-edit">ویرایش</button></div>
+    <button class="task ${done ? 'on' : ''}" data-a="focus-done" aria-pressed="${done}"><i>${done ? '✓' : ''}</i><b>${esc(d.intention)}</b></button>
+    ${d.plan_if ? `<div class="ifthen"><span>برنامه لحظه سخت</span>${esc(d.plan_if)}</div>` : ''}</section>`;
+}
+function fuelHTML() {
+  const D = S.D, p = P(), k = S.date, t = L.targets(D, p, k), it = L.intake(D, k) || { kcal: 0, protein: 0, carb: 0, fiber: 0 };
+  const z = L.zone(it.kcal, t.kcal, k === todayKey()), max = (t.kcal || 2000) * 1.3;
+  const m = (l, v, tg) => `<span>${l} <b>${fa(Math.round(v))}</b>${tg ? '<i>/' + fa(tg) + '</i>' : ''}</span>`;
+  return `<div class="fuel" id="fuel">
+    <div class="row" style="align-items:baseline"><b class="num" style="font-size:30px">${fa(r10(it.kcal))}</b><span class="muted sm" style="flex:1">از حدود ${t.kcal ? fa(t.kcal) : '—'} کالری</span><span class="tag z-${z.id}">${z.text}</span></div>
+    <div class="zbar"><span class="zone" style="right:${0.8 * (t.kcal || 0) / max * 100}%;width:${0.3 * (t.kcal || 0) / max * 100}%"></span><i style="width:${Math.min(100, it.kcal / max * 100)}%"></i></div>
+    <div class="macs">${m('پروتئین', it.protein, t.protein)}${m('فیبر', it.fiber, t.fiber)}${m('کربو', it.carb, t.carb)}</div>
+  </div>`;
+}
+const SCALES = [['energy', 'انرژی', 'کم', 'زیاد'], ['mood', 'حال', 'بد', 'عالی'], ['stress', 'استرس', 'کم', 'زیاد'], ['craving', 'هوس خوراکی', 'کم', 'زیاد']];
+function checkinHTML(d, isToday) {
+  const done = isN(num(d.energy)) && !!d.win;
+  if (done && !S.editCheck) return `<section class="card checkin" id="checkin"><div class="row"><h2 style="margin:0;flex:1">مرور شب ✓</h2><button class="link" data-a="check-edit">ویرایش</button></div>
+    <div class="cksum">${SCALES.map(([f, l]) => `<span>${l} <b>${isN(num(d[f])) ? toFa(num(d[f])) : '—'}</b></span>`).join('')}</div>
+    <p class="sm" style="margin:10px 0 0"><span class="y">بُرد:</span> ${esc(d.win)}</p>${d.lesson ? `<p class="sm muted" style="margin:6px 0 0">فردا: ${esc(d.lesson)}</p>` : ''}</section>`;
+  const hot = isToday && new Date().getHours() >= 19;
+  return `<section class="card checkin ${hot ? 'hot' : ''}" id="checkin"><h2>مرور شب</h2>
+    <p class="note" style="margin-top:-6px">یک دقیقه؛ تا منتور الگوهایت را ببیند.</p>
+    ${SCALES.map(([f, l, lo, hi]) => `<div class="scale"><div class="sl"><b>${l}</b><span>۱ = ${lo} · ۵ = ${hi}</span></div><div class="dots5">${[1, 2, 3, 4, 5].map(n =>
+      `<button class="${num(d[f]) === n ? 'on' : ''}" data-a="scale" data-k="${f}" data-v="${n}" aria-label="${l} ${n}">${toFa(n)}</button>`).join('')}</div></div>`).join('')}
+    <label class="lbl">بُرد امروز (هر چقدر کوچک)</label><input class="in" id="c-win" value="${esc(d.win || '')}" placeholder="مثلاً: شب شیرینی نخوردم">
+    <label class="lbl">فردا چه چیزی را متفاوت انجام می‌دهی؟</label><input class="in" id="c-lesson" value="${esc(d.lesson || '')}" placeholder="مثلاً: شام را قبل از ۹ بخورم">
+    <button class="btn y" data-a="checkin-save" style="margin-top:14px">ثبت${isToday ? ' و بازخورد منتور' : ''}</button></section>`;
+}
 function viewToday() {
-  const D = S.D, p = P(), k = S.date, t = L.targets(D, p, k), it = L.intake(D, k), d = L.day(D, k);
-  const kcal = it ? it.kcal : 0, prot = it ? it.protein : 0, def = L.deficit(D, p, k), e = L.expenditure(D, p, k);
+  const D = S.D, p = P(), k = S.date, d = L.day(D, k), isToday = k === todayKey();
   const w = num(d.weight), scoops = num(d.creatine_scoops) || 0, creG = scoops * p.scoopG;
   const installCard = S.installEvt && !store.get('xiva_install_off', false) ? `<div class="card row"><div style="flex:1"><b>XIVA را نصب کن</b><div class="note" style="margin:0">آیکون روی صفحه اصلی، باز شدن سریع و تمام‌صفحه</div></div><button class="btn y sm" data-a="install">نصب</button><button class="icon" data-a="install-off" aria-label="بستن">✕</button></div>` : '';
-  const hero = heroHTML();
-  const weight = `<section class="card" data-card="weight"><h2>وزن ${k === todayKey() ? 'امروز صبح' : 'این روز'}</h2>
+  const weight = `<section class="card" data-card="weight" id="weight"><h2>وزن ${isToday ? 'امروز صبح' : 'این روز'}</h2>
     <div class="row"><input class="in numin" style="flex:1" inputmode="decimal" data-f="weight" value="${isN(w) ? toFa(w) : ''}" placeholder="${isN(L.weightOn(D, addDays(k, -1))) ? toFa(L.weightOn(D, addDays(k, -1))) : 'کیلو'}" aria-label="وزن به کیلو"><span class="muted">کیلو</span>${saveBtn('weight', isN(w))}</div>
     ${isN(w) ? weightHint(D, p, k, w) : ''}</section>`;
   const favs = D.favorites.length ? `<div class="favs">${D.favorites.map(f => `<button class="fav" data-a="fav-add" data-id="${esc(f.id)}"><b>+ ${esc(f.name)}</b><span>${fa(num(f.kcal))} کالری · ${fa(num(f.protein))} پروتئین</span></button>`).join('')}</div>` : '';
@@ -434,30 +546,31 @@ function viewToday() {
       <label>فیبر<input inputmode="decimal" data-e="${i}.fiber" value="${toFa(x.fiber || 0)}"></label></div></div>`).join('') || '<p class="muted">چیزی تشخیص داده نشد.</p>'}
       ${S.est.note ? `<div class="note">${esc(S.est.note)}</div>` : ''}
       <div class="row" style="margin:12px 0 8px"><button class="btn y" data-a="est-save" ${S.est.items.length ? '' : 'disabled'}>ثبت ${S.est.items.length ? '(' + fa(r10(S.est.items.reduce((s, x) => s + (num(x.kcal) || 0), 0))) + ' کالری)' : ''}</button><button class="btn g sm" data-a="est-cancel">لغو</button></div></div>` : '';
-  const foods = L.foods(D, k);
-  const favNames = new Set(D.favorites.map(f => f.name));
-  const list = foods.length ? foods.map(f => `<div class="food"><div class="t"><b>${esc(f.name)}</b><span>${esc(f.amount)}${f.time ? ' · ' + toFa(f.time) : ''}</span>
+  const foods = L.foods(D, k), favNames = new Set(D.favorites.map(f => f.name));
+  const list = foods.map(f => `<div class="food"><div class="t"><b>${esc(f.name)}</b><span>${esc(f.amount)}${f.time ? ' · ' + toFa(f.time) : ''}</span>
       <span class="mac">پروتئین ${fa(num(f.protein))} · کربو ${fa(num(f.carb))} · فیبر ${fa(num(f.fiber), 1)}</span></div>
       <div class="k">${fa(num(f.kcal))}<div class="xs muted" style="font-weight:400;text-align:left">کالری</div></div>
       <button class="icon ${favNames.has(f.name) ? 'on' : ''}" data-a="fav-toggle" data-id="${esc(f.id)}" aria-label="همیشگی">★</button>
-      <button class="icon" data-a="food-del" data-id="${esc(f.id)}" aria-label="حذف">✕</button></div>`).join('') : '';
-  const food = `<section class="card"><h2>${k === todayKey() ? 'امروز چی خوردی؟' : 'این روز چی خوردی؟'}</h2>${favs}
+      <button class="icon" data-a="food-del" data-id="${esc(f.id)}" aria-label="حذف">✕</button></div>`).join('');
+  const food = `<section class="card" id="food"><h2>${isToday ? 'امروز چی خوردی؟' : 'این روز چی خوردی؟'}</h2>${fuelHTML()}${favs}
     <textarea class="in" id="foodtext" placeholder="مثلاً: یک لته با سیروپ کارامل، یک شیرینی دانمارکی، سه قاشق لبنه کاله">${esc(S.foodDraft || '')}</textarea>
-    <button class="btn y" data-a="estimate" style="margin-top:10px" ${S.busy ? 'disabled' : ''}>${S.busy ? '<span class="spin"></span> در حال محاسبه…' : 'محاسبه کالری'}</button>
+    <div class="row" style="margin-top:10px"><button class="btn y" data-a="estimate" ${S.busy ? 'disabled' : ''}>${S.busy ? '<span class="spin"></span> در حال محاسبه…' : 'محاسبه با Gemini'}</button>
+    ${isToday ? '<button class="btn line sm" data-a="urge-open">هوس دارم</button>' : ''}</div>
     ${est}${list ? `<div style="margin-top:8px">${list}</div>` : ''}</section>`;
-  const cre = `<section class="card"><h2>کراتین</h2><div class="row">
+  const cre = `<section class="card" id="cre"><h2>کراتین</h2><div class="row">
     <div class="step"><button data-a="cre" data-v="-1" aria-label="کم">−</button><span class="v num">${toFa(scoops)}</span><button data-a="cre" data-v="1" aria-label="زیاد">+</button></div>
     <div style="flex:1;text-align:left"><b class="num" style="font-size:24px">${fa(creG, 1)} گرم</b><div class="sm ${creG >= p.creTarget ? 'y' : 'muted'}">${creG >= p.creTarget ? 'کامل شد ✓' : 'هدف ' + fa(p.creTarget) + ' گرم'}</div></div></div>
     <div class="note">هر پیمانه ${fa(p.scoopG, 1)} گرم</div></section>`;
   const wf = ['steps', 'kcal_watch', 'sleep_h', 'rhr'].some(f => isN(num(d[f])));
-  const watch = `<section class="card" data-card="watch"><h2>از ساعت</h2><div class="grid2">
+  const watch = `<section class="card" data-card="watch" id="watch"><h2>از ساعت</h2><div class="grid2">
     ${[['steps', 'قدم', 'numeric'], ['kcal_watch', p.watchType === 'total' ? 'کالری کل' : 'کالری فعالیت', 'numeric'], ['sleep_h', 'خواب دیشب (ساعت)', 'decimal'], ['rhr', 'ضربان استراحت', 'numeric']].map(([f, l, m]) =>
       `<div class="field"><label>${l}</label><input class="in numin" style="font-size:22px" inputmode="${m}" data-f="${f}" value="${isN(num(d[f])) ? toFa(num(d[f])) : ''}" placeholder="—"></div>`).join('')}</div>
     <div style="margin-top:12px">${saveBtn('watch', wf).replace('btn ', 'btn full ')}</div></section>`;
   const wt = d.workout_type || '';
-  const work = `<section class="card" data-card="work"><h2>تمرین</h2><div class="chips">${['باشگاه', 'دویدن', 'پیاده‌روی', 'تمرین خانگی', 'سایر'].map(x => `<button class="chip ${wt === x ? 'on' : ''}" data-a="wt" data-v="${x}">${x}</button>`).join('')}</div>
-    ${wt ? `<div class="row" style="margin-top:12px"><input class="in numin" style="flex:1" inputmode="numeric" data-f="workout_min" value="${isN(num(d.workout_min)) ? toFa(num(d.workout_min)) : ''}"  placeholder="چند دقیقه؟"><span class="muted">دقیقه</span>${saveBtn('work', isN(num(d.workout_min)))}</div>` : '<div class="note">امروز تمرین نکردی؟ اشکال ندارد؛ چیزی انتخاب نکن.</div>'}</section>`;
-  return top(true) + installCard + hero + weight + food + cre + watch + work;
+  const work = `<section class="card" data-card="work" id="work"><h2>تمرین</h2><div class="chips">${['باشگاه', 'دویدن', 'پیاده‌روی', 'تمرین خانگی', 'سایر'].map(x => `<button class="chip ${wt === x ? 'on' : ''}" data-a="wt" data-v="${x}">${x}</button>`).join('')}</div>
+    ${wt ? `<div class="row" style="margin-top:12px"><input class="in numin" style="flex:1" inputmode="numeric" data-f="workout_min" value="${isN(num(d.workout_min)) ? toFa(num(d.workout_min)) : ''}" placeholder="چند دقیقه؟"><span class="muted">دقیقه</span>${saveBtn('work', isN(num(d.workout_min)))}</div>` : '<div class="note">تمرین نکردی؟ اشکال ندارد؛ چیزی انتخاب نکن.</div>'}</section>`;
+  const morning = isToday && new Date().getHours() < 14;
+  return top(true) + identityHTML(p) + installCard + heroHTML() + (morning ? focusHTML(d, isToday) + weight : weight + focusHTML(d, isToday)) + food + cre + watch + work + checkinHTML(d, isToday);
 }
 function weightHint(D, p, k, w) {
   const prev = L.weightOn(D, addDays(k, -1));
@@ -472,20 +585,27 @@ function weightHint(D, p, k, w) {
 function viewTrend() {
   const D = S.D, p = P(), k = todayKey(), t = L.targets(D, p, k), l7 = L.last7(D, p, k), wa = L.weightAnalysis(D, p, k);
   const labels = l7.map(x => WEEK1[parseKey(x.date).getUTCDay()]);
-  const kc = l7.map(x => x.kcal), pr = l7.map(x => x.protein), ws = l7.map(x => x.weight), cb = l7.map(x => x.carb), fb = l7.map(x => x.fiber);
-  const gChart = (title, vals, tgt, id) => `<section class="card chart"><div class="cap"><h2>${title}</h2><b>${vals.some(isN) ? fa(Math.round(mean(vals.filter(isN)))) + ' گرم' : '—'}</b></div>
-    ${vals.some(isN) ? barChart(vals, labels, tgt, l7, id, 'گرم') : '<p class="muted">هنوز داده‌ای نیست.</p>'}<div class="tip" id="tip-${id}"></div>
-    <div class="note">خط سفید: هدف ${fa(tgt)} گرم</div></section>`;
-  const defs = l7.map(x => x.deficit).filter(isN), avgDef = mean(defs);
-  const avgK = mean(kc.filter(v => v !== null));
-  return top(false) + `<div class="date"><div><h1>هفت روز اخیر</h1><div class="sub">${esc(jalShort(addDays(k, -6)))} تا ${esc(jalShort(k))}</div></div></div>
+  const kc = l7.map(x => x.kcal), pr = l7.map(x => x.protein), ws = l7.map(x => x.weight), cb = l7.map(x => x.carb), fb = l7.map(x => x.fiber), wn = l7.map(x => x.wins);
+  const full = l7.filter(x => x.date < k && isN(x.deficit)), avgDef = full.length >= 3 ? mean(full.map(x => x.deficit)) : null;
+  const pats = L.patterns(D, p, k), onT = wn.filter(v => v !== null && v >= 3).length;
+  const gChart = (title, vals, tgt, id, unit, note) => `<section class="card chart"><div class="cap"><h2>${title}</h2><b>${vals.some(isN) ? fa(Math.round(mean(vals.filter(isN)))) + (unit ? ' ' + unit : '') : '—'}</b></div>
+    ${vals.some(isN) ? barChart(vals, labels, tgt, l7, id, unit || '') : '<p class="muted">هنوز داده‌ای نیست.</p>'}<div class="tip" id="tip-${id}"></div>
+    <div class="note">${note || 'خط سفید: هدف ' + fa(tgt) + (unit ? ' ' + unit : '')}</div></section>`;
+  return top(false) + `<div class="date"><div><h1>مسیر</h1><div class="sub">${esc(jalShort(addDays(k, -6)))} تا ${esc(jalShort(k))}</div></div></div>
+  <section class="card"><div class="cap"><h2 style="margin:0">این هفته</h2><b>${toFa(onT)} از ۷ روز روی مسیر</b></div>
+    <div class="week">${l7.map((x, i) => `<div class="wd ${x.wins === null ? 'nd' : x.wins >= 3 ? 'on' : ''}"><i>${x.wins === null ? '' : toFa(x.wins)}</i><span>${labels[i]}</span></div>`).join('')}</div>
+    <div class="note">روی مسیر یعنی دست‌کم ۳ بُرد از ۵ (خواب، حرکت، پروتئین، سوخت، کراتین). هفت از هفت لازم نیست؛ پنج از هفت عالی است.</div></section>
+  <section class="card analysis"><h2>الگوهای تو</h2>${pats.length ? pats.map(x => `<p>${esc(x)}</p>`).join('') : '<p class="muted">هنوز داده کافی نیست. با پر کردن «مرور شب» چند روز، اینجا ارتباط خواب، استرس، تمرین و خوردنت را می‌بینی.</p>'}
+    <button class="btn line sm" data-a="mentor-mode" data-v="weekly" style="margin-top:6px">مرور هفتگی با منتور</button></section>
   <section class="card analysis"><h2>تحلیل وزن</h2>${wa.lines.map(x => `<p>${esc(x)}</p>`).join('')}</section>
+  <section class="card analysis"><h2>تعادل انرژی هفته</h2>${isN(avgDef)
+    ? `<p>میانگین ${avgDef >= 0 ? 'کسری' : 'مازاد'} روزهای کامل: حدود <b class="y">${fa(Math.abs(r50(avgDef)))}</b> کالری در روز (${toFa(full.length)} روز).</p><p>${avgDef > 0 ? 'اگر درست باشد، یعنی حدود ' + fa(avgDef * 7 / 7700, 1) + ' کیلو چربی در هفته.' : 'یعنی این هفته بیشتر از مصرف خورده‌ای.'} ولی تخمین غذا و ساعت هر کدام حدود ۲۰ تا ۳۰ درصد خطا دارند؛ داور نهایی روند وزن است، نه این عدد.</p>`
+    : '<p class="muted">بعد از ۳ روز کامل ثبت (غذا و ساعت)، اینجا میانگین هفته را می‌بینی. کسری یک روز به‌تنهایی معنی زیادی ندارد.</p>'}</section>
+  ${gChart('بُردهای روز', wn, 3, 'n', '', 'خط سفید: ۳ بُرد = روز روی مسیر')}
   <section class="card chart"><div class="cap"><h2>وزن</h2><b>${isN(wa.avg) ? fa(wa.avg, 1) : '—'}</b></div>
     ${ws.some(isN) ? lineChart(ws, labels, l7, 'w') : '<p class="muted">هنوز وزنی ثبت نشده.</p>'}<div class="tip" id="tip-w"></div></section>
-  <section class="card chart"><div class="cap"><h2>کالری دریافتی</h2><b>${isN(avgK) ? fa(r10(avgK)) : '—'}</b></div>
-    ${kc.some(isN) ? barChart(kc, labels, t.kcal, l7, 'k', 'کالری') : '<p class="muted">هنوز غذایی ثبت نشده.</p>'}<div class="tip" id="tip-k"></div>
-    <div class="note">خط سفید: هدف روزانه ${fa(t.kcal)}${isN(avgDef) && defs.length >= 2 ? ` · میانگین کسری ${fa(r50(avgDef))} کالری؛ یعنی حدود ${fa(avgDef * 7 / 7700, 1)} کیلو در هفته (تخمینی)` : ''}</div></section>
-  ${gChart('پروتئین', pr, t.protein, 'p')}${gChart('کربوهیدرات', cb, t.carb, 'c')}${gChart('فیبر', fb, t.fiber, 'f')}`;
+  ${gChart('کالری', kc, t.kcal, 'k', '', 'خط سفید: حدود هدف روزانه ' + fa(t.kcal) + '؛ ±۱۰٪ یعنی در محدوده')}
+  ${gChart('پروتئین', pr, t.protein, 'p', 'گرم')}${gChart('فیبر', fb, t.fiber, 'f', 'گرم')}${gChart('کربوهیدرات', cb, t.carb, 'c', 'گرم')}`;
 }
 const CW = 340, CH = 170, PL = 34, PR = 6, PT = 14, PB = 26;
 function nice(min, max) {
@@ -533,29 +653,37 @@ function lineChart(vals, labels, l7, id) {
 }
 
 /* ---------------- منتور ---------------- */
+const QA = [['morning', 'شروع روز'], ['evening', 'مرور شب'], ['weekly', 'مرور هفتگی'], ['urge', 'هوس دارم'], ['slip', 'لغزش داشتم'], ['low', 'حالم خوب نیست']];
+const QA_TEXT = { morning: 'برای امروز کمکم کن تمرکز و برنامه «اگر… آنگاه…»ام را مشخص کنم.', evening: 'مرور شب امروزم را با هم ببینیم.', weekly: 'مرور هفتگی‌ام را انجام بده.',
+  slip: 'امروز بیشتر از برنامه خوردم و حس خوبی ندارم.', low: 'حالم خوب نیست.' };
 function viewMentor() {
   const p = P(), chat = S.D.chat || [];
-  const greet = `سلام ${p.name}. اتفاقات امروزت رو برام بگو: کار، حال، غذا، تمرین، هر چی. من ثبت‌های امروز و این هفته‌ات رو می‌بینم.`;
-  const msgs = chat.map(m => `<div class="msg ${m.role === 'assistant' ? 'a' : 'u'}">${esc(m.text)}${m.mem ? `<span class="mem">یادم ماند: ${esc(m.mem)}</span>` : ''}</div>`).join('');
-  return top(false) + `<div class="chat">${chat.length ? '' : `<div class="msg a">${esc(greet)}</div>`}${msgs}${S.chatBusy ? '<div class="typing">XIVA در حال نوشتن…</div>' : ''}</div>
-    ${chat.length ? '' : `<div class="sugg">${['امروز چطور گذشت؟', 'برای فردا یه برنامه بده', 'این هفته چطور پیش رفتم؟'].map(s => `<button class="chip" data-a="sugg" data-v="${s}">${s}</button>`).join('')}</div>`}
+  const greet = `سلام ${p.name}. من منتور و مربی‌ات هستم، فقط برای غذا نیستم. از کار و حالت بگو، از روزت، از چیزی که ذهنت را درگیر کرده. ثبت‌های امروز و این هفته‌ات را هم می‌بینم.`;
+  const msgs = chat.slice(-60).map(m => `<div class="msg ${m.role === 'assistant' ? 'a' : 'u'}">${esc(m.text)}${m.mem ? `<span class="mem">یادم ماند: ${esc(m.mem)}</span>` : ''}</div>`).join('');
+  return top(false) + `<div class="qa">${QA.map(([m, l]) => `<button class="chip" data-a="mentor-mode" data-v="${m}">${l}</button>`).join('')}</div>
+    <div class="chat">${chat.length ? '' : `<div class="msg a">${esc(greet)}</div>`}${msgs}${S.chatBusy ? '<div class="typing">XIVA در حال نوشتن…</div>' : ''}</div>
     <div style="height:110px"></div>`;
 }
 function drawComposer() {
   const c = $('#composer');
   if (c.dataset.ready) return;
   c.dataset.ready = '1';
-  c.innerHTML = `<div class="in2"><textarea id="msg" rows="1" placeholder="بنویس…" aria-label="پیام"></textarea><button data-a="send" aria-label="ارسال">${svg('send', 24)}</button></div>`;
+  c.innerHTML = `<div class="in2"><textarea id="msg" rows="1" placeholder="هر چی تو ذهنته…" aria-label="پیام"></textarea><button data-a="send" aria-label="ارسال">${svg('send', 24)}</button></div>`;
   const ta = $('#msg');
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; });
 }
-async function sendChat(text) {
+async function sendChat(text, mode) {
   text = (text || '').trim();
   if (!text || S.chatBusy) return;
-  const p = P();
+  const p = P(), k = todayKey();
+  S.tab = 'mentor';
   S.D.chat.push({ role: 'user', text, ts: '' }); S.chatBusy = true; render();
   try {
-    const r = await api('chat', text, L.mentorContext(S.D, p, todayKey()));
+    const ctx = L.mentorContext(S.D, p, k);
+    if (mode) ctx.mode = mode;
+    if (mode === 'weekly') ctx.last14 = L.last7(S.D, p, k, 14).map(x => ({ date: jalShort(x.date), wins: x.wins, kcal: isN(x.kcal) ? Math.round(x.kcal) : null, protein: isN(x.protein) ? Math.round(x.protein) : null,
+      weight: x.weight, sleep: x.sleep, steps: x.steps, workout: x.workout, energy: x.energy, mood: x.mood, stress: x.stress, craving: x.craving, win: x.win, lesson: x.lesson, intention: x.intention, intention_done: x.intention_done, urges: x.urges, urges_passed: x.urges_passed }));
+    const r = await api('chat', text, ctx);
     S.D.chat.push({ role: 'assistant', text: r.reply, ts: r.ts, mem: (r.remembered || []).join('، ') });
     (r.remembered || []).forEach(f => S.D.memory.push({ ts: r.ts, fact: f }));
     saveData();
@@ -567,6 +695,50 @@ async function sendChat(text) {
   S.chatBusy = false; render();
 }
 
+/* ---------------- حالت هوس (موج‌سواری هوس) ---------------- */
+const URGE_TIPS = ['هوس مثل موج است: بالا می‌رود، اوج می‌گیرد و پایین می‌آید. لازم نیست کاری بکنی؛ فقط تماشایش کن.',
+  'یک لیوان آب بخور. گاهی تشنگی و خستگی خودشان را شبیه گرسنگی نشان می‌دهند.', 'هوس را در بدنت پیدا کن: دهان؟ معده؟ سینه؟ فقط ببین کجاست.',
+  'به خودت بگو: «این یک هوس است، نه دستور.»', 'اگر جایت را عوض کنی یا چند قدم راه بروی، موج زودتر می‌خوابد.',
+  'شدت الان را با دو دقیقه پیش مقایسه کن. معمولاً کمتر شده.', 'هر بار که موج را رد می‌کنی، مغزت یاد می‌گیرد هوس رئیس نیست.',
+  'اگر بعد از ۱۰ دقیقه هنوز می‌خواهی‌اش، می‌توانی آگاهانه و با سهم مشخص بخوری. انتخاب با توست.'];
+let urgeTimer = null;
+function stopUrgeTimer() { if (urgeTimer) { clearInterval(urgeTimer); urgeTimer = null; } }
+function viewUrge() {
+  const u = S.urge, feels = ['گرسنه‌ام', 'خسته‌ام', 'استرس دارم', 'حوصله‌ام سر رفته', 'فقط هوس'];
+  if (u.step === 1) return `<div class="urge"><button class="icon close" data-a="urge-close" aria-label="بستن">✕</button>
+    <p class="q">هوس آمده. اشکال ندارد.</p>
+    <p class="h">هوس مثل موج است: بالا می‌رود، اوج می‌گیرد و پایین می‌آید؛ معمولاً کمتر از ۱۵ دقیقه. بیا با هم از رویش رد شویم.</p>
+    <label class="lbl">الان بیشتر کدام است؟</label>
+    <div class="chips">${feels.map(f => `<button class="chip ${u.feel === f ? 'on' : ''}" data-a="urge-feel" data-v="${f}">${f}</button>`).join('')}</div>
+    ${u.feel === 'گرسنه‌ام' ? '<div class="note">اگر واقعاً گرسنه‌ای، این هوس نیست؛ یک وعده واقعی و پروتئین‌دار بخور و ثبتش کن.</div>' : ''}
+    <label class="lbl">شدتش؟</label>
+    <div class="dots5">${[1, 2, 3, 4, 5].map(n => `<button class="${u.level === n ? 'on' : ''}" data-a="urge-level" data-v="${n}">${toFa(n)}</button>`).join('')}</div>
+    <div class="grow"></div>
+    <button class="btn y" data-a="urge-start" style="margin-top:24px">۱۰ دقیقه با هم</button>
+    ${u.feel === 'گرسنه‌ام' ? '<button class="btn g" data-a="urge-eat" style="margin-top:10px">می‌روم یک وعده درست بخورم</button>' : ''}</div>`;
+  return `<div class="urge"><button class="icon close" data-a="urge-close" aria-label="بستن">✕</button>
+    <div class="breath"><i></i><span id="ucue">دم</span></div>
+    <div class="utimer num" id="ut">۱۰:۰۰</div>
+    <p class="h" id="utip" style="text-align:center;min-height:84px">${URGE_TIPS[0]}</p>
+    <div class="grow"></div>
+    <div style="display:grid;gap:10px"><button class="btn y" data-a="urge-pass">موج رد شد ✓</button>
+    <button class="btn g" data-a="urge-eat">آگاهانه می‌خورم، با سهم مشخص</button>
+    <button class="btn line" data-a="urge-talk">با منتور حرف بزنم</button></div></div>`;
+}
+function urgeTick() {
+  stopUrgeTimer();
+  const u = S.urge; if (!u || u.step !== 2) return;
+  const tick = () => {
+    const el = $('#ut'); if (!el || !S.urge) { stopUrgeTimer(); return; }
+    const sec = Math.floor((Date.now() - u.start) / 1000), left = Math.max(0, 600 - sec);
+    el.textContent = left ? toFa(Math.floor(left / 60)) + ':' + toFa(pad(left % 60)) : 'تمام';
+    $('#ucue').textContent = left ? (sec % 10 < 4 ? 'دم' : 'بازدم') : '';
+    const tip = URGE_TIPS[Math.min(URGE_TIPS.length - 1, Math.floor(sec / 75))];
+    if (!left) $('#utip').textContent = '۱۰ دقیقه گذشت. شدت هوس الان چقدر است؟ هر تصمیمی بگیری، آگاهانه است.';
+    else if ($('#utip').textContent !== tip) $('#utip').textContent = tip;
+  };
+  tick(); urgeTimer = setInterval(tick, 1000);
+}
 /* ---------------- من (تنظیمات) ---------------- */
 function viewMe() {
   const v = S.D.profile, p = P(), t = L.targets(S.D, p, todayKey());
@@ -580,12 +752,15 @@ function viewMe() {
     <div class="kv"><span>نگهداری تخمینی</span><b>${fa(r50(t.maintenance))}</b></div></section>
   <section class="card" style="display:grid;gap:14px"><h2 style="margin:0">پروفایل</h2>
     ${f('name', 'اسم', 'text')}
+    ${f('identity', 'هویت: من کسی هستم که…', 'text')}
+    ${f('why', 'چرای من', 'text')}
     <div class="field"><label>جنسیت</label>${ch('sex', [['m', 'مرد'], ['f', 'زن']])}</div>
     <div class="grid2">${f('age', 'سن', 'numeric', 'سال')}${f('height', 'قد', 'numeric', 'سانت')}</div>
     <div class="grid2">${f('goal_weight', 'وزن هدف', 'decimal', 'کیلو')}${f('start_weight', 'وزن شروع', 'decimal', 'کیلو')}</div>
     <div class="field"><label>تحرک روزانه بدون ورزش</label>${ch('activity', [['low', 'کم'], ['mid', 'متوسط'], ['high', 'زیاد']])}</div></section>
   <section class="card" style="display:grid;gap:14px"><h2 style="margin:0">تنظیمات محاسبه</h2>
     <div class="grid2">${f('protein_per_kg', 'پروتئین به ازای هر کیلو', 'decimal', 'گرم')}${f('deficit', 'کسری کالری هدف', 'numeric', 'کالری')}</div>
+    <div class="grid2">${f('steps_target', 'هدف قدم روزانه', 'numeric', 'قدم')}<div></div></div>
     <div class="grid2">${f('creatine_scoop_g', 'هر پیمانه کراتین', 'decimal', 'گرم')}${f('creatine_target_g', 'کراتین روزانه', 'decimal', 'گرم')}</div>
     <div class="field"><label>عدد کالری ساعت</label>${ch('watch_kcal_type', [['active', 'کالری فعالیت'], ['total', 'کل کالری روز']])}
       <div class="note">در اپ ساعتت ببین عددی که وارد می‌کنی فقط کالری فعالیت است یا کل کالری روز.</div></div></section>
@@ -608,7 +783,7 @@ function saveProfileField(k, v) {
 }
 const A = {
   tab(el, v) { S.tab = v; render(); window.scrollTo(0, 0); },
-  day(el, v) { const n = +v; const t = todayKey(); S.date = addDays(S.date, n); if (S.date > t) S.date = t; S.est = null; S.dirty = {}; render(); },
+  day(el, v) { const n = +v; const t = todayKey(); S.date = addDays(S.date, n); if (S.date > t) S.date = t; S.est = null; S.dirty = {}; S.editFocus = false; S.editCheck = false; render(); },
   async connect() {
     const c = decodeConn($('#code').value);
     if (!c) { toast('کد اتصال درست نیست؛ دوباره از Sheets کپی کن.', 'err'); return; }
@@ -661,6 +836,66 @@ const A = {
     if (!ok) return;
     S.dirty[card] = false; render(); toast('ثبت شد ✓');
   },
+  goto(el, v) { const t = $('#' + v); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'start' }); const f = $('input,textarea', t); if (f && v !== 'cre') setTimeout(() => f.focus({ preventScroll: true }), 400); } },
+  'id-save'() {
+    const idt = $('#id-identity').value.trim(), why = $('#id-why').value.trim();
+    if (!idt && !why) { toast('حداقل یکی را بنویس', 'err'); return; }
+    if (idt) saveProfileField('identity', idt); if (why) saveProfileField('why', why);
+    render(); toast('ثبت شد. منتور هم این را می‌داند.');
+  },
+  'id-off'() { store.set('xiva_id_off', true); render(); },
+  'focus-save'() {
+    const i = $('#f-int').value.trim(), f = $('#f-if').value.trim();
+    if (!i) { toast('مهم‌ترین کار را بنویس', 'err'); return; }
+    setDay(S.date, 'intention', i); setDay(S.date, 'plan_if', f, true);
+    S.editFocus = false; render(); toast('ثبت شد. امروز همین یکی مهم است.');
+  },
+  'focus-edit'() { S.editFocus = true; render(); const f = $('#f-int'); if (f) f.focus(); },
+  'focus-done'() {
+    const d = L.day(S.D, S.date), done = d.intention_done !== 'yes';
+    setDay(S.date, 'intention_done', done ? 'yes' : '', true); render();
+    if (done) toast('انجام شد ✓ این همان بُردی است که حساب می‌شود.');
+  },
+  scale(el, v) {
+    setDay(S.date, el.dataset.k, +v);
+    $$('button', el.parentNode).forEach(b => b.classList.toggle('on', b === el));
+  },
+  'check-edit'() { S.editCheck = true; render(); $('#checkin').scrollIntoView({ block: 'start' }); },
+  'checkin-save'() {
+    const win = $('#c-win').value.trim(), lesson = $('#c-lesson').value.trim(), d = L.day(S.D, S.date);
+    if (!isN(num(d.energy)) || !win) { toast('حداقل انرژی و بُرد امروز را بنویس', 'err'); return; }
+    setDay(S.date, 'win', win); setDay(S.date, 'lesson', lesson, true);
+    S.editCheck = false;
+    if (S.date === todayKey()) {
+      const msg = 'مرور شب: انرژی ' + toFa(num(d.energy) || '—') + '، حال ' + toFa(num(d.mood) || '—') + '، استرس ' + toFa(num(d.stress) || '—') + '، هوس ' + toFa(num(d.craving) || '—') +
+        '.\nبُرد امروز: ' + win + (lesson ? '\nفردا: ' + lesson : '');
+      sendChat(msg, 'evening');
+    } else { render(); toast('ثبت شد'); }
+  },
+  'mentor-mode'(el, m) {
+    if (m === 'urge') { A['urge-open'](); return; }
+    if (m === 'evening') {
+      const d = L.day(S.D, todayKey());
+      if (!(isN(num(d.energy)) && d.win)) { S.tab = 'today'; S.date = todayKey(); render(); setTimeout(() => { const c = $('#checkin'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); toast('اول مرور شب را پر کن؛ یک دقیقه است.'); return; }
+    }
+    sendChat(QA_TEXT[m], m);
+  },
+  'urge-open'() { S.urge = { step: 1, feel: '', level: null }; render(); window.scrollTo(0, 0); },
+  'urge-feel'(el, v) { S.urge.feel = v; render(); },
+  'urge-level'(el, v) { S.urge.level = +v; render(); },
+  'urge-start'() {
+    const k = todayKey(), d = L.day(S.D, k);
+    setDay(k, 'urges', (num(d.urges) || 0) + 1, true);
+    Object.assign(S.urge, { step: 2, start: Date.now() }); render();
+  },
+  'urge-pass'() {
+    const k = todayKey(), d = L.day(S.D, k);
+    setDay(k, 'urges_passed', (num(d.urges_passed) || 0) + 1, true);
+    S.urge = null; S.tab = 'today'; render(); toast('موج رد شد. این را مغزت یادش می‌ماند.');
+  },
+  'urge-eat'() { S.urge = null; S.tab = 'today'; S.date = todayKey(); render(); setTimeout(() => A.goto(null, 'food'), 50); toast('اشکال ندارد. سهم مشخص، آرام بخور و ثبتش کن؛ بعد ادامه بده.'); },
+  'urge-talk'() { const u = S.urge; S.urge = null; sendChat('هوس دارم' + (u.feel ? ' (' + u.feel + (u.level ? '، شدت ' + toFa(u.level) + ' از ۵' : '') + ')' : '') + '.', 'urge'); },
+  'urge-close'() { S.urge = null; render(); },
   tip(el) { const t = $('#tip-' + el.dataset.c); if (t) t.textContent = el.dataset.v; },
   sugg(el, v) { sendChat(v); },
   send() { const ta = $('#msg'); const t = ta.value; ta.value = ''; ta.style.height = 'auto'; sendChat(t); },
@@ -689,7 +924,7 @@ document.addEventListener('change', e => {
     return;
   }
   if (el.dataset.e) { const [i, k] = el.dataset.e.split('.'); S.est.items[+i][k] = num(el.value) || 0; render(); return; }
-  if (el.dataset.p) { const k = el.dataset.p; saveProfileField(k, k === 'name' ? el.value.trim() : (num(el.value) === null ? '' : num(el.value))); render(); }
+  if (el.dataset.p) { const k = el.dataset.p; saveProfileField(k, ['name', 'identity', 'why'].includes(k) ? el.value.trim() : (num(el.value) === null ? '' : num(el.value))); render(); }
 });
 document.addEventListener('input', e => {
   const el = e.target;
