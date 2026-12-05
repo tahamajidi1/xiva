@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>XIVA</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+@font-face{font-family:Yekan;src:url(fonts/IRANYekanX-Regular.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:Yekan;src:url(fonts/IRANYekanX-Medium.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:Yekan;src:url(fonts/IRANYekanX-Bold.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:Yekan;src:url(fonts/IRANYekanX-Black.woff2) format('woff2');font-weight:900;font-display:swap}
+:root{
+  --bg:#000; --s1:#111; --s2:#1A1A1A; --line:#2A2A2A; --text:#FFF; --muted:#A3A3A3; --faint:#6B6B6B;
+  --y:#FFD400; --y-dim:#3D3300; --y-ink:#000; --bad:#FF8A65;
+  --r:20px; --font:Yekan,Tahoma,sans-serif;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:18px;line-height:1.65}
+body{min-height:100dvh;overscroll-behavior-y:none}
+button,input,textarea,select{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--y);outline-offset:3px;border-radius:8px}
+.wrap{max-width:540px;margin:0 auto;padding:0 18px calc(110px + env(safe-area-inset-bottom))}
+.hidden{display:none!important}
+.muted{color:var(--muted)} .faint{color:var(--faint)} .y{color:var(--y)}
+.num{font-weight:900;font-feature-settings:"ss01";letter-spacing:-.01em}
+.sm{font-size:15px} .xs{font-size:13px}
+
+/* سربرگ */
+.top{padding:calc(14px + env(safe-area-inset-top)) 0 6px;display:flex;align-items:center;gap:12px}
+.logo{font-weight:900;font-size:26px;letter-spacing:.14em;direction:ltr;line-height:1}
+.logo i{display:inline-block;width:8px;height:8px;background:var(--y);border-radius:2px;margin-left:5px;vertical-align:4px}
+.spacer{flex:1}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--faint)} .dot.ok{background:var(--y)} .dot.busy{background:var(--y);animation:pl 1s infinite}
+@keyframes pl{50%{opacity:.3}}
+.date{display:flex;align-items:center;justify-content:space-between;margin:6px 0 4px}
+.date h1{margin:0;font-size:24px;font-weight:700}
+.date .sub{font-size:14px;color:var(--muted)}
+.arrow{width:48px;height:48px;border-radius:16px;display:grid;place-items:center;color:var(--text);background:var(--s1);border:1px solid var(--line)}
+.arrow:disabled{opacity:.2}
+
+/* کارت‌ها */
+.card{background:var(--s1);border-radius:var(--r);padding:18px;margin-top:14px}
+.card h2{margin:0 0 10px;font-size:17px;font-weight:700;color:var(--muted)}
+.row{display:flex;align-items:center;gap:12px}
+.hero .big{font-size:60px;line-height:1.05}
+.hero .of{font-size:18px;color:var(--muted)}
+.bar{height:8px;background:var(--s2);border-radius:8px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--y);border-radius:8px}
+.bar.w i{background:#fff}
+.kv{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px}
+.kv b{font-size:22px;font-weight:900}
+.pill{display:inline-block;background:var(--y);color:var(--y-ink);font-weight:700;border-radius:999px;padding:3px 12px;font-size:14px}
+.pill.ghost{background:var(--s2);color:var(--text)}
+
+/* ورودی‌ها */
+.in{width:100%;background:var(--s2);border:1.5px solid transparent;border-radius:16px;padding:14px 16px;font-size:20px;min-height:58px;color:var(--text)}
+.in:focus{border-color:var(--y);outline:0}
+.in::placeholder{color:var(--faint)}
+textarea.in{min-height:96px;resize:none;line-height:1.7}
+.in.numin{font-weight:900;font-size:26px;text-align:center;direction:ltr}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:58px;border-radius:16px;font-weight:700;font-size:19px}
+.btn.y{background:var(--y);color:var(--y-ink)}
+.btn.g{background:var(--s2);color:var(--text)}
+.btn.line{border:1.5px solid var(--line);color:var(--text)}
+.btn:disabled{opacity:.45}
+.btn.sm{min-height:46px;font-size:16px;width:auto;padding:0 18px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field label{display:block;font-size:14px;color:var(--muted);margin:0 2px 6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--s2);border-radius:999px;padding:9px 16px;font-size:16px;min-height:44px}
+.chip.on{background:var(--y);color:var(--y-ink);font-weight:700}
+.step{display:flex;align-items:center;gap:10px}
+.step button{width:54px;height:54px;border-radius:16px;background:var(--s2);font-size:28px;font-weight:700;display:grid;place-items:center}
+.step .v{min-width:70px;text-align:center;font-size:34px;font-weight:900}
+
+/* غذا */
+.food{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.food:last-child{border-bottom:0}
+.food .t{flex:1;min-width:0}
+.food .t b{display:block;font-weight:700;font-size:17px}
+.food .t span{font-size:14px;color:var(--muted)}
+.food .k{font-weight:900;font-size:20px;white-space:nowrap}
+.icon{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:var(--faint);font-size:20px;flex:none}
+.icon.on{color:var(--y)}
+.est{background:var(--s2);border-radius:16px;padding:6px 14px;margin-top:12px}
+.erow{padding:12px 0;border-bottom:1px solid #333}.erow:last-of-type{border-bottom:0}.eh{display:flex;align-items:flex-start;gap:10px}.eh .t{flex:1;min-width:0}.eh .t b{display:block;font-weight:700;font-size:17px}.eh .t span{font-size:14px;color:var(--muted)}
+.ein{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.ein label{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg);border-radius:12px;padding:4px 4px 4px 12px;font-size:13px;color:var(--muted)}
+.est input{width:72px;background:var(--s2);border:0;border-radius:10px;padding:6px 8px;text-align:center;font-weight:900;font-size:18px;color:var(--text);direction:ltr}
+.note{font-size:14px;color:var(--muted);margin-top:8px}
+.favs{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:none}
+.favs::-webkit-scrollbar{display:none}
+.fav{flex:none;background:var(--s2);border-radius:14px;padding:8px 14px;font-size:15px;text-align:right;min-height:48px}
+.fav b{display:block;font-weight:700}
+.fav span{font-size:13px;color:var(--muted)}
+
+/* ناوبری */
+.nav{position:fixed;bottom:0;inset-inline:0;z-index:30;background:rgba(0,0,0,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:flex;justify-content:space-around}
+.nav button{flex:1;max-width:110px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:14px;color:var(--faint);padding:6px 0;min-height:56px}
+.nav svg{width:26px;height:26px}
+.nav button.on{color:var(--y);font-weight:700}
+
+/* منتور */
+.chat{display:flex;flex-direction:column;gap:10px;padding-top:10px}
+.msg{max-width:86%;padding:12px 16px;border-radius:20px;font-size:17px;line-height:1.75;white-space:pre-wrap;word-wrap:break-word}
+.msg.u{align-self:flex-start;background:var(--y);color:var(--y-ink);border-bottom-right-radius:6px}
+.msg.a{align-self:flex-end;background:var(--s1);border-bottom-left-radius:6px}
+.msg .mem{display:block;margin-top:8px;font-size:13px;color:var(--y)}
+.typing{align-self:flex-end;color:var(--muted);font-size:15px;padding:6px 4px}
+.composer{position:fixed;inset-inline:0;bottom:calc(72px + env(safe-area-inset-bottom));z-index:25;background:var(--bg);padding:10px 18px;border-top:1px solid var(--line)}
+.composer .in2{max-width:504px;margin:0 auto;display:flex;gap:8px;align-items:flex-end}
+.composer textarea{flex:1;min-height:54px;max-height:140px;background:var(--s2);border:0;border-radius:18px;padding:14px 16px;font-size:18px;resize:none;color:var(--text)}
+.composer button{width:54px;height:54px;border-radius:18px;background:var(--y);color:#000;display:grid;place-items:center;flex:none}
+.sugg{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+
+/* روند */
+.chart svg{width:100%;height:auto;display:block;direction:ltr;overflow:visible}
+.chart .cap{display:flex;justify-content:space-between;align-items:baseline}
+.chart .cap b{font-size:22px;font-weight:900}
+.tip{font-size:15px;color:var(--text);min-height:24px;margin-top:4px}
+.analysis p{margin:0 0 10px;font-size:17px}
+.analysis p:last-child{margin:0}
+
+/* آنبوردینگ */
+.ob{min-height:100dvh;display:flex;flex-direction:column;padding:calc(24px + env(safe-area-inset-top)) 0 calc(24px + env(safe-area-inset-bottom))}
+.ob .q{font-size:30px;font-weight:900;line-height:1.35;margin:28px 0 8px}
+.ob .h{color:var(--muted);font-size:16px;margin:0 0 22px}
+.ob .grow{flex:1}
+.ob .prog{display:flex;gap:4px;margin-top:10px}
+.ob .prog i{flex:1;height:4px;border-radius:4px;background:var(--line)}
+.ob .prog i.on{background:var(--y)}
+.ob .unit{position:relative}
+.ob .unit span{position:absolute;left:18px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:17px}
+.choice{display:flex;flex-direction:column;gap:10px}
+.choice button{background:var(--s1);border-radius:18px;padding:18px;text-align:right;font-size:19px;font-weight:700;border:1.5px solid transparent}
+.choice button small{display:block;font-weight:400;font-size:14px;color:var(--muted);margin-top:2px}
+.choice button.on{border-color:var(--y);background:#151200}
+
+/* پیام */
+.toast{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));inset-inline:18px;z-index:60;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+.toast div{background:#fff;color:#000;font-weight:700;border-radius:14px;padding:12px 18px;font-size:16px;max-width:480px;box-shadow:0 10px 30px rgba(0,0,0,.5);animation:tin .2s ease}
+.toast div.err{background:var(--bad)}
+@keyframes tin{from{transform:translateY(10px);opacity:0}}
+.spin{width:20px;height:20px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<nav class="nav hidden" id="nav"></nav>
+<div class="composer hidden" id="composer"></div>
+<div class="toast" id="toast" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

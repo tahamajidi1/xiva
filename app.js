@@ -1,0 +1,693 @@
+/* =====================================================================
+ *  XIVA — اپ موبایل
+ *  داده‌ها: محلی روی گوشی + همگام‌سازی با Google Sheets (بک‌اند Apps Script)
+ *  Gemini فقط از سمت بک‌اند صدا زده می‌شود.
+ * ===================================================================== */
+'use strict';
+(function () {
+const VERSION = '2.0.0';
+
+/* ---------------- ابزار عمومی ---------------- */
+const FA = '۰۱۲۳۴۵۶۷۸۹';
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isN = v => typeof v === 'number' && isFinite(v);
+function num(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  const s = String(v).trim().replace(/[۰-۹]/g, d => FA.indexOf(d)).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/g, '.').replace(/[٬\s]/g, '');
+  if (s === '' || s === '.') return null;
+  const n = Number(s);
+  return isFinite(n) ? n : null;
+}
+const toFa = s => String(s).replace(/[0-9]/g, d => FA[d]).replace(/(\d|[۰-۹])\.(?=[0-9۰-۹])/g, '$1٫');
+function fa(v, dg) {
+  if (!isN(v)) return '—';
+  const neg = v < 0; v = Math.abs(v);
+  let s = dg ? v.toFixed(dg).replace(/\.?0+$/, '') : String(Math.round(v));
+  const p = s.split('.');
+  p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
+  return (neg ? '−' : '') + toFa(p.join('٫'));
+}
+const r10 = v => isN(v) ? Math.round(v / 10) * 10 : null;
+const r50 = v => isN(v) ? Math.round(v / 50) * 50 : null;
+const r5 = v => isN(v) ? Math.round(v / 5) * 5 : null;
+const mean = a => { const b = a.filter(isN); return b.length ? b.reduce((x, y) => x + y, 0) / b.length : null; };
+const uid = p => (p || '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const pad = n => (n < 10 ? '0' : '') + n;
+
+/* ---------------- تاریخ (کلید yyyy-MM-dd و تقویم جلالی دقیق) ---------------- */
+const keyOf = d => d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+const parseKey = k => { const p = k.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); };
+const addDays = (k, n) => { const d = parseKey(k); d.setUTCDate(d.getUTCDate() + n); return keyOf(d); };
+const diffDays = (a, b) => Math.round((parseKey(a) - parseKey(b)) / 864e5);
+const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const JBREAKS = [-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192, 2262, 2324, 2394, 2456, 3178];
+const idiv = (a, b) => ~~(a / b), imod = (a, b) => a - ~~(a / b) * b;
+function jalCal(jy, withoutLeap) {
+  let gy = jy + 621, leapJ = -14, jp = JBREAKS[0], jm, jump = 0, leap, n, i;
+  for (i = 1; i < JBREAKS.length; i += 1) { jm = JBREAKS[i]; jump = jm - jp; if (jy < jm) break; leapJ = leapJ + idiv(jump, 33) * 8 + idiv(imod(jump, 33), 4); jp = jm; }
+  n = jy - jp;
+  leapJ = leapJ + idiv(n, 33) * 8 + idiv(imod(n, 33) + 3, 4);
+  if (imod(jump, 33) === 4 && jump - n === 4) leapJ += 1;
+  const leapG = idiv(gy, 4) - idiv((idiv(gy, 100) + 1) * 3, 4) - 150, march = 20 + leapJ - leapG;
+  if (withoutLeap) return { gy, march };
+  if (jump - n < 6) n = n - jump + idiv(jump + 4, 33) * 33;
+  leap = imod(imod(n + 1, 33) - 1, 4); if (leap === -1) leap = 4;
+  return { leap, gy, march };
+}
+function g2d(gy, gm, gd) {
+  const d = idiv((gy + idiv(gm - 8, 6) + 100100) * 1461, 4) + idiv(153 * imod(gm + 9, 12) + 2, 5) + gd - 34840408;
+  return d - idiv(idiv(gy + 100100 + idiv(gm - 8, 6), 100) * 3, 4) + 752;
+}
+function d2g(jdn) {
+  let j = 4 * jdn + 139361631; j = j + idiv(idiv(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 3908;
+  const i = idiv(imod(j, 1461), 4) * 5 + 308, gd = idiv(imod(i, 153), 5) + 1, gm = imod(idiv(i, 153), 12) + 1;
+  return [idiv(j, 1461) - 100100 + idiv(8 - gm, 6), gm, gd];
+}
+function g2j(gy, gm, gd) {
+  const jdn = g2d(gy, gm, gd); let jy = d2g(jdn)[0] - 621; const r = jalCal(jy, false); let k = jdn - g2d(d2g(jdn)[0], 3, r.march);
+  if (k >= 0) { if (k <= 185) return [jy, 1 + idiv(k, 31), imod(k, 31) + 1]; k -= 186; }
+  else { jy -= 1; k += 179; if (r.leap === 1) k += 1; }
+  return [jy, 7 + idiv(k, 30), imod(k, 30) + 1];
+}
+function j2g(jy, jm, jd) { const r = jalCal(jy, true); return d2g(g2d(r.gy, 3, r.march) + (jm - 1) * 31 - idiv(jm, 7) * (jm - 7) + jd - 1); }
+const JMONTHS = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
+const WEEK = ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه'];
+const WEEK1 = ['ی', 'د', 'س', 'چ', 'پ', 'ج', 'ش'];
+const jal = k => { const d = parseKey(k); return g2j(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); };
+const weekday = k => WEEK[parseKey(k).getUTCDay()];
+const jalLong = k => { const j = jal(k); return weekday(k) + ' ' + toFa(j[2]) + ' ' + JMONTHS[j[1] - 1] + ' ' + toFa(j[0]); };
+const jalShort = k => { const j = jal(k); return toFa(j[2]) + ' ' + JMONTHS[j[1] - 1]; };
+
+/* ---------------- منطق محاسبات (خالص، قابل تست) ---------------- */
+const ACT = { low: 1.3, mid: 1.45, high: 1.6 };
+const WORKOUT_MET = { 'باشگاه': 5, 'دویدن': 9, 'پیاده‌روی': 3.8, 'تمرین خانگی': 4.5, 'سایر': 4 };
+const L = {
+  profile(p) {
+    p = p || {};
+    return {
+      name: p.name || 'طاها', sex: p.sex === 'm' || p.sex === 'f' ? p.sex : '', age: num(p.age), height: num(p.height),
+      startW: num(p.start_weight), goalW: num(p.goal_weight), activity: ACT[p.activity] ? p.activity : 'low',
+      perKg: num(p.protein_per_kg) || 1.8, deficit: isN(num(p.deficit)) ? num(p.deficit) : 500,
+      scoopG: num(p.creatine_scoop_g) || 5, creTarget: num(p.creatine_target_g) || 5,
+      watchType: p.watch_kcal_type === 'total' ? 'total' : 'active', onboarded: p.onboarded === 'yes'
+    };
+  },
+  day(D, k) { return D.days.find(d => d.date === k) || {}; },
+  weightOn(D, k) {
+    let best = null, bk = '';
+    D.days.forEach(d => { const w = num(d.weight); if (isN(w) && d.date <= k && d.date > bk) { best = w; bk = d.date; } });
+    return best;
+  },
+  foods(D, k) { return D.foods.filter(f => f.date === k); },
+  intake(D, k) {
+    const fs = L.foods(D, k);
+    if (!fs.length) return null;
+    return { kcal: fs.reduce((s, f) => s + (num(f.kcal) || 0), 0), protein: fs.reduce((s, f) => s + (num(f.protein) || 0), 0), n: fs.length };
+  },
+  bmr(p, w) {
+    if (!isN(w) || !p.height || !p.age) return null;
+    return 10 * w + 6.25 * p.height - 5 * p.age + (p.sex === 'm' ? 5 : p.sex === 'f' ? -161 : -78);
+  },
+  weightRef(D, p, k) { return L.weightOn(D, k) || p.startW; },
+  /** کالری مصرفی تخمینی یک روز؛ کالری ساعت جایگزین سطح فعالیت و تمرین می‌شود تا دوبار حساب نشود */
+  expenditure(D, p, k) {
+    const w = L.weightRef(D, p, k), B = L.bmr(p, w);
+    if (!B) return null;
+    const d = L.day(D, k), wk = num(d.kcal_watch);
+    if (isN(wk) && wk > 0) {
+      if (p.watchType === 'total') return { total: Math.max(B, wk * 0.9), method: 'watch' };
+      return { total: B * 1.15 + wk * 0.85, method: 'watch' };
+    }
+    let ex = 0;
+    const met = WORKOUT_MET[d.workout_type], min = num(d.workout_min);
+    if (met && isN(min) && min > 0) ex = (met - 1) * w * min / 60;
+    return { total: B * ACT[p.activity] + ex, method: 'estimate' };
+  },
+  targets(D, p, k) {
+    const w = L.weightRef(D, p, k), B = L.bmr(p, w);
+    const t = { weight: w, bmr: B };
+    if (B) {
+      t.maintenance = B * ACT[p.activity];
+      const floor = p.sex === 'f' ? 1200 : 1500;
+      t.kcal = Math.max(floor, r50(t.maintenance - p.deficit));
+    }
+    if (isN(w)) t.protein = r5(w * p.perKg);
+    t.creatine = p.creTarget;
+    return t;
+  },
+  deficit(D, p, k) {
+    const e = L.expenditure(D, p, k), i = L.intake(D, k);
+    if (!e || !i) return null;
+    return e.total - i.kcal;
+  },
+  last7(D, p, k) {
+    const out = [];
+    for (let i = 6; i >= 0; i--) {
+      const key = addDays(k, -i), d = L.day(D, key), it = L.intake(D, key), e = L.expenditure(D, p, key);
+      out.push({ date: key, kcal: it ? it.kcal : null, protein: it ? it.protein : null, weight: num(d.weight), out: e && it ? e.total : null,
+        deficit: e && it ? e.total - it.kcal : null, steps: num(d.steps), sleep: num(d.sleep_h), creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null,
+        workout: d.workout_type ? d.workout_type + (num(d.workout_min) ? ' ' + num(d.workout_min) + 'دقیقه' : '') : null });
+    }
+    return out;
+  },
+  weightAnalysis(D, p, k) {
+    const win = (a, b) => { const v = []; for (let i = a; i <= b; i++) { const w = num(L.day(D, addDays(k, -i)).weight); if (isN(w)) v.push(w); } return v; };
+    const cur = win(0, 6), prev = win(7, 13), res = { lines: [], n: cur.length };
+    const todayW = num(L.day(D, k).weight);
+    if (cur.length < 3) {
+      res.lines.push('برای تحلیل، حداقل ۳ وزن در ۷ روز اخیر لازم است (الان ' + toFa(cur.length) + ' روز). هر روز صبح وزن کن تا روند واقعی معلوم شود.');
+      return res;
+    }
+    res.avg = mean(cur);
+    res.lines.push('میانگین ۷ روز اخیر: ' + fa(res.avg, 1) + ' کیلو.');
+    if (isN(todayW)) {
+      const dlt = todayW - res.avg;
+      if (Math.abs(dlt) >= 0.3) res.lines.push('وزن امروز ' + fa(Math.abs(dlt), 1) + ' کیلو ' + (dlt > 0 ? 'بالاتر' : 'پایین‌تر') + ' از میانگین است؛ نوسان یکی‌دو روزه طبیعی است (آب، نمک، غذای دیروز). به میانگین نگاه کن، نه به یک روز.');
+    }
+    if (prev.length >= 3) {
+      res.weekly = res.avg - mean(prev);
+      const pct = res.weekly / res.avg * 100;
+      const ch = fa(Math.abs(res.weekly), 1);
+      if (pct <= -1) res.lines.push('نسبت به هفته قبل ' + ch + ' کیلو کمتر شده؛ این بیشتر از ۱٪ وزن در هفته است و کمی تند است. اگر خستگی یا گرسنگی زیاد داری، کمی غذا اضافه کن تا عضله حفظ شود.');
+      else if (pct <= -0.2) res.lines.push('نسبت به هفته قبل ' + ch + ' کیلو کمتر شده؛ روند کاهش خوب و پایدار است.');
+      else if (pct < 0.2) res.lines.push('وزن نسبت به هفته قبل تقریباً ثابت مانده (' + fa(res.weekly, 1) + ' کیلو).');
+      else res.lines.push('نسبت به هفته قبل ' + ch + ' کیلو بیشتر شده.');
+      const defs = L.last7(D, p, k).map(x => x.deficit).filter(isN);
+      if (defs.length >= 4) {
+        const avgDef = mean(defs);
+        res.avgDeficit = avgDef;
+        if (avgDef >= 300 && pct > -0.2) res.lines.push('طبق ثبت‌ها میانگین کسری حدود ' + fa(r50(avgDef)) + ' کالری بوده، ولی وزن کم نشده. یا بعضی خوراکی‌ها ثبت نشده، یا تخمین‌ها پایین بوده، یا بدن آب نگه داشته. یک هفته دقیق‌تر ثبت کن.');
+      }
+      if (p.goalW && res.weekly < -0.1 && res.avg > p.goalW) {
+        const weeks = Math.ceil((res.avg - p.goalW) / -res.weekly);
+        if (weeks < 200) res.lines.push('با همین سرعت، حدود ' + toFa(weeks) + ' هفته تا وزن هدف (' + fa(p.goalW, 1) + ') مانده.');
+      }
+    } else res.lines.push('برای مقایسه با هفته قبل، یک هفته دیگر وزن ثبت کن.');
+    const creDays = D.days.filter(d => num(d.creatine_scoops) > 0).map(d => d.date).sort();
+    if (creDays.length && diffDays(k, creDays[0]) <= 28) res.lines.push('کراتین را تازه شروع کرده‌ای؛ در چند هفته اول معمولاً بدن کمی آب بیشتری نگه می‌دارد و ممکن است وزن تا حدود ۱ تا ۲ کیلو بالاتر نشان دهد. این چربی نیست.');
+    return res;
+  },
+  mentorContext(D, p, k) {
+    const t = L.targets(D, p, k), it = L.intake(D, k), d = L.day(D, k), e = L.expenditure(D, p, k), wa = L.weightAnalysis(D, p, k);
+    return {
+      date: jalLong(k), time: new Date().toTimeString().slice(0, 5),
+      targets: { kcal: t.kcal || null, protein_g: t.protein || null, deficit_goal: p.deficit, creatine_g: p.creTarget },
+      today: { kcal_in: it ? Math.round(it.kcal) : null, protein_g: it ? Math.round(it.protein) : null, foods: L.foods(D, k).map(f => f.name + ' (' + f.amount + ')'),
+        est_burn: e ? Math.round(e.total) : null, deficit_est: L.deficit(D, p, k) !== null ? Math.round(L.deficit(D, p, k)) : null, weight: num(d.weight),
+        creatine_g: isN(num(d.creatine_scoops)) ? num(d.creatine_scoops) * p.scoopG : null, steps: num(d.steps), sleep_h: num(d.sleep_h), rhr: num(d.rhr),
+        workout: d.workout_type || null, workout_min: num(d.workout_min) },
+      last7: L.last7(D, p, k).map(x => ({ date: jalShort(x.date), kcal: x.kcal !== null ? Math.round(x.kcal) : null, protein: x.protein !== null ? Math.round(x.protein) : null, weight: x.weight, deficit: x.deficit !== null ? Math.round(x.deficit) : null, steps: x.steps, sleep: x.sleep, workout: x.workout })),
+      weight_analysis: wa.lines
+    };
+  }
+};
+
+/* ---------------- ذخیره محلی، اتصال، صف همگام‌سازی ---------------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* حافظه در دسترس نیست */ } }
+};
+const S = {
+  conn: store.get('xiva_conn', null), D: store.get('xiva_data', null), q: store.get('xiva_q', []),
+  tab: 'today', date: todayKey(), est: null, busy: false, online: true, ob: 0, obVals: {}, chatBusy: false, installEvt: null, tip: {}
+};
+function emptyData() { return { profile: {}, days: [], foods: [], favorites: [], chat: [], memory: [], gemini: false }; }
+function saveData() { store.set('xiva_data', S.D); }
+function decodeConn(s) {
+  s = String(s || '').trim();
+  const m = s.match(/[#&?]c=([\w-]+)/); if (m) s = m[1];
+  s = s.replace(/^XIVA-/, '');
+  try {
+    const b = s.replace(/-/g, '+').replace(/_/g, '/');
+    const txt = decodeURIComponent(escape(atob(b + '==='.slice((b.length + 3) % 4))));
+    const o = JSON.parse(txt);
+    if (o && /^https:\/\/script\.google\.com\/.+\/exec$/.test(o.u) && /^[a-f0-9]{32,}$/.test(o.k)) return o;
+  } catch (e) { /* کد نامعتبر */ }
+  return null;
+}
+async function api(op, ...args) {
+  if (!S.conn) throw new Error('اتصال برقرار نیست.');
+  let res;
+  try {
+    res = await fetch(S.conn.u, { method: 'POST', body: JSON.stringify({ k: S.conn.k, op, args }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow' });
+  } catch (e) { const er = new Error('اینترنت قطع است یا سرور در دسترس نیست.'); er.net = true; throw er; }
+  let j;
+  try { j = await res.json(); } catch (e) { const er = new Error('پاسخ سرور قابل خواندن نبود (کد ' + res.status + '). شاید انتشار Web app روی Anyone نیست.'); er.net = res.status >= 500; throw er; }
+  if (!j.ok) throw new Error(j.error || 'خطای سرور');
+  return j.data;
+}
+let qBusy = false, qTimer = null;
+function enqueue(op, args) { S.q.push({ op, args }); store.set('xiva_q', S.q); flush(); }
+async function flush() {
+  if (qBusy || !S.conn) return; qBusy = true; drawDot();
+  while (S.q.length) {
+    const it = S.q[0];
+    try { await api(it.op, ...it.args); S.q.shift(); store.set('xiva_q', S.q); S.online = true; }
+    catch (e) {
+      if (e.net) { S.online = false; clearTimeout(qTimer); qTimer = setTimeout(flush, 15000); break; }
+      S.q.shift(); store.set('xiva_q', S.q); toast('ذخیره نشد: ' + e.message, 'err');
+    }
+  }
+  qBusy = false; drawDot();
+}
+function drawDot() { const d = $('#dot'); if (d) d.className = 'dot ' + (S.q.length ? (S.online ? 'busy' : '') : (S.online ? 'ok' : '')); }
+
+/* ---------------- رابط: پوسته ---------------- */
+const P = () => L.profile(S.D.profile);
+const ICON = {
+  today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  trend: '<path d="M3 20h18"/><path d="m4 15 5-5 4 3 7-7"/>',
+  mentor: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.6A8 8 0 1 1 21 12Z"/>',
+  me: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  send: '<path d="m4 12 16-8-6 16-2-7-8-1Z"/>'
+};
+const svg = (n, s) => `<svg viewBox="0 0 24 24" width="${s || 24}" height="${s || 24}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+function toast(m, kind) { const el = document.createElement('div'); el.className = kind || ''; el.textContent = m; $('#toast').appendChild(el); setTimeout(() => el.remove(), kind === 'err' ? 6000 : 2600); }
+function top(withDate) {
+  const k = S.date, today = todayKey();
+  return `<header class="top"><div class="logo">XIVA<i></i></div><div class="spacer"></div><span id="dot" class="dot"></span></header>
+  ${withDate ? `<div class="date">
+    <button class="arrow" data-a="day" data-v="-1" aria-label="روز قبل"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+    <div style="text-align:center"><h1>${k === today ? 'امروز' : k === addDays(today, -1) ? 'دیروز' : esc(weekday(k))}</h1><div class="sub">${esc(jalLong(k))}</div></div>
+    <button class="arrow" data-a="day" data-v="1" aria-label="روز بعد" ${k >= today ? 'disabled' : ''}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button></div>` : ''}`;
+}
+function render() {
+  const app = $('#app'), nav = $('#nav'), comp = $('#composer');
+  if (!S.conn) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = viewConnect(); return; }
+  if (!S.D) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = `<div class="ob"><div class="logo" style="font-size:40px">XIVA<i></i></div><p class="muted" style="margin-top:24px">در حال دریافت اطلاعات…</p></div>`; return; }
+  if (!P().onboarded) { nav.classList.add('hidden'); comp.classList.add('hidden'); app.innerHTML = viewOnboarding(); const f = $('.ob input'); if (f && !('ontouchstart' in window)) f.focus(); return; }
+  nav.classList.remove('hidden');
+  nav.innerHTML = [['today', 'امروز'], ['trend', 'روند'], ['mentor', 'منتور'], ['me', 'من']].map(([id, t]) =>
+    `<button data-a="tab" data-v="${id}" class="${S.tab === id ? 'on' : ''}" aria-label="${t}">${svg(id)}${t}</button>`).join('');
+  comp.classList.toggle('hidden', S.tab !== 'mentor');
+  app.innerHTML = ({ today: viewToday, trend: viewTrend, mentor: viewMentor, me: viewMe })[S.tab]();
+  if (S.tab === 'mentor') { drawComposer(); requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight)); }
+  drawDot();
+}
+
+/* ---------------- اتصال ---------------- */
+function viewConnect() {
+  return `<div class="ob">
+    <div class="logo" style="font-size:44px">XIVA<i></i></div>
+    <p class="q">وصل شو</p>
+    <p class="h">در فایل Google Sheets از منوی XIVA گزینه «اتصال گوشی» را بزن و کد QR را با دوربین گوشی اسکن کن. اگر اسکن نشد، کد اتصال را اینجا بچسبان.</p>
+    <textarea class="in" id="code" placeholder="کد اتصال" style="direction:ltr;font-size:15px"></textarea>
+    <div class="grow"></div>
+    <button class="btn y" data-a="connect" id="cbtn">اتصال</button>
+  </div>`;
+}
+async function connect(conn) {
+  S.conn = conn;
+  try { await api('ping'); }
+  catch (e) { S.conn = null; toast(e.message, 'err'); render(); return false; }
+  store.set('xiva_conn', conn);
+  await loadAll(true);
+  return true;
+}
+async function loadAll(first) {
+  if (S.q.length) await flush();
+  try {
+    const d = await api('bootstrap');
+    S.D = Object.assign(emptyData(), d); S.online = true; saveData();
+  } catch (e) {
+    S.online = false;
+    if (!S.D) { if (first) toast(e.message, 'err'); S.D = S.D || null; }
+    else toast('آفلاین هستی؛ ثبت‌ها ذخیره می‌شوند و بعداً همگام می‌شوند.');
+  }
+  if (S.D) S.obVals = Object.assign({ name: S.D.profile.name || 'طاها' }, S.D.profile);
+  render();
+}
+
+/* ---------------- آنبوردینگ ---------------- */
+const OB = [
+  { key: 'name', q: 'اسمت چیه؟', h: 'منتور با همین اسم صدات می‌کنه.', type: 'text' },
+  { key: 'sex', q: 'جنسیت', h: 'برای تخمین دقیق‌تر کالری.', type: 'choice', opts: [['m', 'مرد'], ['f', 'زن']] },
+  { key: 'age', q: 'چند سالته؟', type: 'num', unit: 'سال', min: 12, max: 95 },
+  { key: 'height', q: 'قدت چقدره؟', type: 'num', unit: 'سانتی‌متر', min: 120, max: 230 },
+  { key: 'weight', q: 'وزنت امروز صبح؟', h: 'ترجیحاً ناشتا و بعد از دستشویی.', type: 'num', unit: 'کیلو', min: 30, max: 300, dec: true },
+  { key: 'goal_weight', q: 'وزن هدفت؟', h: 'اگر هنوز نمی‌دانی، خالی بگذار.', type: 'num', unit: 'کیلو', min: 30, max: 300, dec: true, optional: true },
+  { key: 'activity', q: 'روزهات بدون ورزش چقدر تحرک داره؟', type: 'choice', opts: [['low', 'کم‌تحرک', 'بیشتر پشت میز یا نشسته'], ['mid', 'متوسط', 'ترکیبی از نشسته و راه رفتن'], ['high', 'زیاد', 'بیشتر روز سرپا یا در حرکت']] },
+  { key: 'creatine_scoop_g', q: 'هر پیمانه کراتینت چند گرمه؟', h: 'روی قوطی نوشته شده. اگر نمی‌دانی، ۵ بماند.', type: 'num', unit: 'گرم', min: 1, max: 20, dec: true, def: 5 },
+  { key: 'summary' }
+];
+function viewOnboarding() {
+  const st = OB[S.ob], v = S.obVals;
+  const prog = `<div class="prog">${OB.map((_, i) => `<i class="${i <= S.ob ? 'on' : ''}"></i>`).join('')}</div>`;
+  const back = S.ob ? `<button class="btn g sm" data-a="ob-back" style="margin-top:10px">قبلی</button>` : '';
+  if (st.key === 'summary') {
+    const p = L.profile(Object.assign({}, v, { start_weight: v.weight }));
+    const D = { days: [{ date: todayKey(), weight: num(v.weight) }], foods: [] };
+    const t = L.targets(D, p, todayKey());
+    return `<div class="ob">${prog}<p class="q">برنامه تو، ${esc(p.name)}</p><p class="h">همه این عددها بعداً از تب «من» قابل تغییرند.</p>
+      <div class="card"><div class="kv" style="margin:0"><span>کالری روزانه</span><b>${fa(t.kcal)}</b></div><div class="note">با کسری حدود ${fa(p.deficit)} کالری برای کاهش وزن</div></div>
+      <div class="card"><div class="kv" style="margin:0"><span>پروتئین روزانه</span><b>${fa(t.protein)} گرم</b></div><div class="note">${fa(p.perKg, 1)} گرم به ازای هر کیلو وزن</div></div>
+      <div class="card"><div class="kv" style="margin:0"><span>کراتین روزانه</span><b>${fa(p.creTarget)} گرم</b></div><div class="note">حدود ${fa(p.creTarget / p.scoopG, 1)} پیمانه</div></div>
+      <div class="grow"></div><button class="btn y" data-a="ob-finish" style="margin-top:20px">شروع</button>${back}</div>`;
+  }
+  let body = '';
+  if (st.type === 'text') body = `<input class="in" id="obv" value="${esc(v[st.key] || '')}" autocomplete="off">`;
+  if (st.type === 'num') body = `<div class="unit"><input class="in numin" id="obv" inputmode="decimal" value="${esc(v[st.key] != null && v[st.key] !== '' ? toFa(v[st.key]) : (st.def ? toFa(st.def) : ''))}"><span>${st.unit}</span></div>`;
+  if (st.type === 'choice') body = `<div class="choice">${st.opts.map(o => `<button data-a="ob-pick" data-v="${o[0]}" class="${v[st.key] === o[0] ? 'on' : ''}">${o[1]}${o[2] ? `<small>${o[2]}</small>` : ''}</button>`).join('')}</div>`;
+  return `<div class="ob">${prog}<p class="q">${st.q}</p><p class="h">${st.h || ''}</p>${body}<div class="grow"></div>
+    ${st.type === 'choice' ? '' : `<button class="btn y" data-a="ob-next" style="margin-top:20px">${st.optional ? 'بعدی (یا رد کن)' : 'بعدی'}</button>`}${back}</div>`;
+}
+function obNext(val) {
+  const st = OB[S.ob];
+  if (val === undefined) {
+    const raw = $('#obv') ? $('#obv').value : '';
+    if (st.type === 'num') {
+      const n = num(raw);
+      if (n === null && st.optional) val = '';
+      else if (n === null || n < st.min || n > st.max) { toast('عدد بین ' + toFa(st.min) + ' و ' + toFa(st.max) + ' وارد کن', 'err'); return; }
+      else val = st.dec ? Math.round(n * 10) / 10 : Math.round(n);
+    } else { val = raw.trim(); if (!val) { toast('این را وارد کن', 'err'); return; } }
+  }
+  S.obVals[st.key] = val;
+  S.ob = Math.min(OB.length - 1, S.ob + 1);
+  render();
+}
+function obFinish() {
+  const v = S.obVals, k = todayKey();
+  const prof = { name: v.name, sex: v.sex, age: v.age, height: v.height, start_weight: v.weight, goal_weight: v.goal_weight || '', activity: v.activity,
+    creatine_scoop_g: v.creatine_scoop_g || 5, creatine_target_g: S.D.profile.creatine_target_g || 5, protein_per_kg: S.D.profile.protein_per_kg || 1.8,
+    deficit: S.D.profile.deficit || 500, watch_kcal_type: S.D.profile.watch_kcal_type || 'active', onboarded: 'yes' };
+  Object.keys(prof).forEach(x => { prof[x] = prof[x] === undefined || prof[x] === null ? '' : String(prof[x]); });
+  Object.assign(S.D.profile, prof); saveData();
+  enqueue('saveProfile', [prof]);
+  setDay(k, 'weight', num(v.weight), true);
+  S.tab = 'today'; S.date = k; render();
+  toast('خوش اومدی ' + v.name);
+}
+
+/* ---------------- امروز ---------------- */
+const dayTimers = {}, pending = {};
+function setDay(k, f, v, now) {
+  let d = S.D.days.find(x => x.date === k);
+  if (!d) { d = { date: k }; S.D.days.push(d); }
+  d[f] = v === null || v === undefined ? '' : v;
+  saveData();
+  pending[k] = Object.assign(pending[k] || {}, { [f]: v === '' ? null : v });
+  clearTimeout(dayTimers[k]);
+  const go = () => { const x = pending[k]; delete pending[k]; enqueue('saveDay', [k, x]); };
+  if (now) go(); else dayTimers[k] = setTimeout(go, 700);
+}
+function viewToday() {
+  const D = S.D, p = P(), k = S.date, t = L.targets(D, p, k), it = L.intake(D, k), d = L.day(D, k);
+  const kcal = it ? it.kcal : 0, prot = it ? it.protein : 0, def = L.deficit(D, p, k), e = L.expenditure(D, p, k);
+  const w = num(d.weight), scoops = num(d.creatine_scoops) || 0, creG = scoops * p.scoopG;
+  const installCard = S.installEvt && !store.get('xiva_install_off', false) ? `<div class="card row"><div style="flex:1"><b>XIVA را نصب کن</b><div class="note" style="margin:0">آیکون روی صفحه اصلی، باز شدن سریع و تمام‌صفحه</div></div><button class="btn y sm" data-a="install">نصب</button><button class="icon" data-a="install-off" aria-label="بستن">✕</button></div>` : '';
+  const hero = `<section class="card hero">
+    <div class="row" style="align-items:baseline;gap:8px"><span class="big num">${fa(r10(kcal))}</span><span class="of">از ${t.kcal ? fa(t.kcal) : '—'} کالری</span></div>
+    <div class="bar"><i style="width:${t.kcal ? Math.min(100, kcal / t.kcal * 100) : 0}%"></i></div>
+    <div class="kv"><span class="muted">کسری امروز (تخمینی)</span>${def !== null ? `<b class="${def >= p.deficit * 0.8 ? 'y' : ''}">${fa(r10(def))}</b>` : `<span class="faint sm">${e ? 'هنوز غذایی ثبت نشده' : 'پروفایل کامل نیست'}</span>`}</div>
+    <div class="kv"><span class="muted">پروتئین</span><b>${fa(Math.round(prot))} <span class="muted sm" style="font-weight:400">از ${fa(t.protein)} گرم</span></b></div>
+    <div class="bar w"><i style="width:${t.protein ? Math.min(100, prot / t.protein * 100) : 0}%"></i></div>
+    ${e && e.method === 'estimate' && k === todayKey() ? '<div class="note">کسری با کالری ساعت دقیق‌تر می‌شود؛ آخر شب واردش کن.</div>' : ''}
+  </section>`;
+  const weight = `<section class="card"><h2>وزن ${k === todayKey() ? 'امروز صبح' : 'این روز'}</h2>
+    <div class="row"><input class="in numin" style="flex:1" inputmode="decimal" data-f="weight" value="${isN(w) ? toFa(w) : ''}" placeholder="${isN(L.weightOn(D, addDays(k, -1))) ? toFa(L.weightOn(D, addDays(k, -1))) : 'کیلو'}" aria-label="وزن به کیلو"><span class="muted">کیلو</span></div>
+    ${isN(w) ? weightHint(D, p, k, w) : ''}</section>`;
+  const favs = D.favorites.length ? `<div class="favs">${D.favorites.map(f => `<button class="fav" data-a="fav-add" data-id="${esc(f.id)}"><b>+ ${esc(f.name)}</b><span>${fa(num(f.kcal))} کالری · ${fa(num(f.protein), 1)} پروتئین</span></button>`).join('')}</div>` : '';
+  const est = S.est ? `<div class="est">${S.est.items.map((x, i) => `<div class="erow"><div class="eh"><div class="t"><b>${esc(x.name)}</b><span>${esc(x.amount)}</span></div>
+      <button class="icon" data-a="est-del" data-v="${i}" aria-label="حذف">✕</button></div>
+      <div class="ein"><label>کالری<input inputmode="numeric" data-e="${i}.kcal" value="${toFa(Math.round(x.kcal))}"></label>
+      <label>پروتئین (گرم)<input inputmode="decimal" data-e="${i}.protein" value="${toFa(x.protein)}"></label></div></div>`).join('') || '<p class="muted">چیزی تشخیص داده نشد.</p>'}
+      ${S.est.note ? `<div class="note">${esc(S.est.note)}</div>` : ''}
+      <div class="row" style="margin:12px 0 8px"><button class="btn y" data-a="est-save" ${S.est.items.length ? '' : 'disabled'}>ثبت ${S.est.items.length ? '(' + fa(r10(S.est.items.reduce((s, x) => s + (num(x.kcal) || 0), 0))) + ' کالری)' : ''}</button><button class="btn g sm" data-a="est-cancel">لغو</button></div></div>` : '';
+  const foods = L.foods(D, k);
+  const favNames = new Set(D.favorites.map(f => f.name));
+  const list = foods.length ? foods.map(f => `<div class="food"><div class="t"><b>${esc(f.name)}</b><span>${esc(f.amount)}${f.time ? ' · ' + toFa(f.time) : ''}</span></div>
+      <div class="k">${fa(num(f.kcal))}<div class="xs muted" style="font-weight:400;text-align:left">${fa(num(f.protein), 1)} پ</div></div>
+      <button class="icon ${favNames.has(f.name) ? 'on' : ''}" data-a="fav-toggle" data-id="${esc(f.id)}" aria-label="همیشگی">★</button>
+      <button class="icon" data-a="food-del" data-id="${esc(f.id)}" aria-label="حذف">✕</button></div>`).join('') : '';
+  const food = `<section class="card"><h2>${k === todayKey() ? 'امروز چی خوردی؟' : 'این روز چی خوردی؟'}</h2>${favs}
+    <textarea class="in" id="foodtext" placeholder="مثلاً: یک لته با سیروپ کارامل، یک شیرینی دانمارکی، سه قاشق لبنه کاله">${esc(S.foodDraft || '')}</textarea>
+    <button class="btn y" data-a="estimate" style="margin-top:10px" ${S.busy ? 'disabled' : ''}>${S.busy ? '<span class="spin"></span> در حال محاسبه…' : 'محاسبه کالری'}</button>
+    ${est}${list ? `<div style="margin-top:8px">${list}</div>` : ''}</section>`;
+  const cre = `<section class="card"><h2>کراتین</h2><div class="row">
+    <div class="step"><button data-a="cre" data-v="-1" aria-label="کم">−</button><span class="v num">${toFa(scoops)}</span><button data-a="cre" data-v="1" aria-label="زیاد">+</button></div>
+    <div style="flex:1;text-align:left"><b class="num" style="font-size:24px">${fa(creG, 1)} گرم</b><div class="sm ${creG >= p.creTarget ? 'y' : 'muted'}">${creG >= p.creTarget ? 'کامل شد ✓' : 'هدف ' + fa(p.creTarget) + ' گرم'}</div></div></div>
+    <div class="note">هر پیمانه ${fa(p.scoopG, 1)} گرم</div></section>`;
+  const watch = `<section class="card"><h2>از ساعت</h2><div class="grid2">
+    ${[['steps', 'قدم', 'numeric'], ['kcal_watch', p.watchType === 'total' ? 'کالری کل' : 'کالری فعالیت', 'numeric'], ['sleep_h', 'خواب (ساعت)', 'decimal'], ['rhr', 'ضربان استراحت', 'numeric']].map(([f, l, m]) =>
+      `<div class="field"><label>${l}</label><input class="in numin" style="font-size:22px" inputmode="${m}" data-f="${f}" value="${isN(num(d[f])) ? toFa(num(d[f])) : ''}" placeholder="—"></div>`).join('')}</div></section>`;
+  const wt = d.workout_type || '';
+  const work = `<section class="card"><h2>تمرین</h2><div class="chips">${['باشگاه', 'دویدن', 'پیاده‌روی', 'تمرین خانگی', 'سایر'].map(x => `<button class="chip ${wt === x ? 'on' : ''}" data-a="wt" data-v="${x}">${x}</button>`).join('')}</div>
+    ${wt ? `<div class="row" style="margin-top:12px"><input class="in numin" style="flex:1" inputmode="numeric" data-f="workout_min" value="${isN(num(d.workout_min)) ? toFa(num(d.workout_min)) : ''}" placeholder="چند دقیقه؟"><span class="muted">دقیقه</span></div>` : '<div class="note">امروز تمرین نکردی؟ اشکال ندارد؛ چیزی انتخاب نکن.</div>'}</section>`;
+  return top(true) + installCard + hero + weight + food + cre + watch + work;
+}
+function weightHint(D, p, k, w) {
+  const prev = L.weightOn(D, addDays(k, -1));
+  const wa = L.weightAnalysis(D, p, k);
+  let s = '';
+  if (isN(prev)) { const d = w - prev; s = Math.abs(d) < 0.05 ? 'مثل آخرین وزن' : (d > 0 ? '+' : '−') + fa(Math.abs(d), 1) + ' نسبت به آخرین وزن'; }
+  if (isN(wa.avg)) s += (s ? ' · ' : '') + 'میانگین ۷ روز: ' + fa(wa.avg, 1);
+  return s ? `<div class="note">${s}</div>` : '';
+}
+
+/* ---------------- روند ---------------- */
+function viewTrend() {
+  const D = S.D, p = P(), k = todayKey(), t = L.targets(D, p, k), l7 = L.last7(D, p, k), wa = L.weightAnalysis(D, p, k);
+  const labels = l7.map(x => WEEK1[parseKey(x.date).getUTCDay()]);
+  const kc = l7.map(x => x.kcal), pr = l7.map(x => x.protein), ws = l7.map(x => x.weight);
+  const defs = l7.map(x => x.deficit).filter(isN), avgDef = mean(defs);
+  const avgK = mean(kc.filter(v => v !== null));
+  return top(false) + `<div class="date"><div><h1>هفت روز اخیر</h1><div class="sub">${esc(jalShort(addDays(k, -6)))} تا ${esc(jalShort(k))}</div></div></div>
+  <section class="card analysis"><h2>تحلیل وزن</h2>${wa.lines.map(x => `<p>${esc(x)}</p>`).join('')}</section>
+  <section class="card chart"><div class="cap"><h2>وزن</h2><b>${isN(wa.avg) ? fa(wa.avg, 1) : '—'}</b></div>
+    ${ws.some(isN) ? lineChart(ws, labels, l7, 'w') : '<p class="muted">هنوز وزنی ثبت نشده.</p>'}<div class="tip" id="tip-w"></div></section>
+  <section class="card chart"><div class="cap"><h2>کالری دریافتی</h2><b>${isN(avgK) ? fa(r10(avgK)) : '—'}</b></div>
+    ${kc.some(isN) ? barChart(kc, labels, t.kcal, l7, 'k', 'کالری') : '<p class="muted">هنوز غذایی ثبت نشده.</p>'}<div class="tip" id="tip-k"></div>
+    <div class="note">خط سفید: هدف روزانه ${fa(t.kcal)}${isN(avgDef) && defs.length >= 2 ? ` · میانگین کسری ${fa(r50(avgDef))} کالری؛ یعنی حدود ${fa(avgDef * 7 / 7700, 1)} کیلو در هفته (تخمینی)` : ''}</div></section>
+  <section class="card chart"><div class="cap"><h2>پروتئین</h2><b>${pr.some(isN) ? fa(Math.round(mean(pr.filter(isN)))) + ' گرم' : '—'}</b></div>
+    ${pr.some(isN) ? barChart(pr, labels, t.protein, l7, 'p', 'گرم') : '<p class="muted">هنوز داده‌ای نیست.</p>'}<div class="tip" id="tip-p"></div>
+    <div class="note">خط سفید: هدف ${fa(t.protein)} گرم</div></section>`;
+}
+const CW = 340, CH = 170, PL = 34, PR = 6, PT = 14, PB = 26;
+function nice(min, max) {
+  const span = max - min || Math.abs(max) || 1, raw = span / 3, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
+  const st = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
+  return { min: Math.floor(min / st) * st, max: Math.ceil(max / st) * st, step: st };
+}
+function axes(lo, hi, step, labels, fmt) {
+  let g = '';
+  const Y = v => PT + (CH - PT - PB) * (1 - (v - lo) / (hi - lo));
+  for (let v = lo; v <= hi + step / 2; v += step) g += `<line x1="${PL}" x2="${CW - PR}" y1="${Y(v)}" y2="${Y(v)}" stroke="#262626"/><text x="${PL - 6}" y="${Y(v) + 4}" font-size="11" fill="#7A7A7A" text-anchor="end">${fmt(v)}</text>`;
+  const bw = (CW - PL - PR) / labels.length;
+  labels.forEach((l, i) => { g += `<text x="${PL + bw * (i + 0.5)}" y="${CH - 6}" font-size="12" fill="${i === labels.length - 1 ? '#FFD400' : '#A3A3A3'}" text-anchor="middle" font-family="Yekan">${l}</text>`; });
+  return { g, Y, bw };
+}
+function barChart(vals, labels, target, l7, id, unit) {
+  const all = vals.filter(isN).concat(isN(target) ? [target] : []);
+  const nr = nice(0, Math.max(...all) * 1.08);
+  const a = axes(0, nr.max, nr.step, labels, v => v >= 1000 ? toFa(Math.round(v / 100) / 10) + 'k' : toFa(Math.round(v)));
+  let g = a.g;
+  vals.forEach((v, i) => {
+    const x = PL + a.bw * i + a.bw * 0.22, w = a.bw * 0.56;
+    if (isN(v)) {
+      const y = a.Y(v), h = CH - PB - y, r = Math.min(4, w / 2, h);
+      g += `<path d="M${x},${CH - PB} V${y + r} q0,-${r} ${r},-${r} h${w - 2 * r} q${r},0 ${r},${r} V${CH - PB} Z" fill="${i === vals.length - 1 ? '#FFD400' : '#8A7300'}"/>`;
+    }
+    g += `<rect x="${PL + a.bw * i}" y="${PT}" width="${a.bw}" height="${CH - PT - PB}" fill="transparent" data-a="tip" data-c="${id}" data-v="${esc(jalShort(l7[i].date) + ': ' + (isN(v) ? fa(Math.round(v)) + ' ' + unit : 'ثبت نشده'))}"/>`;
+  });
+  if (isN(target)) g += `<line x1="${PL}" x2="${CW - PR}" y1="${a.Y(target)}" y2="${a.Y(target)}" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  return `<svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="نمودار ۷ روز">${g}</svg>`;
+}
+function lineChart(vals, labels, l7, id) {
+  const v = vals.filter(isN), pad = Math.max(0.5, (Math.max(...v) - Math.min(...v)) * 0.2);
+  const nr = nice(Math.min(...v) - pad, Math.max(...v) + pad);
+  const a = axes(nr.min, nr.max, nr.step, labels, x => fa(x, nr.step < 1 ? 1 : 0));
+  let g = a.g, d = '', pen = false;
+  vals.forEach((y, i) => { const x = PL + a.bw * (i + 0.5); if (isN(y)) { d += (pen ? 'L' : 'M') + x + ',' + a.Y(y); pen = true; } });
+  g += `<path d="${d}" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>`;
+  vals.forEach((y, i) => {
+    const x = PL + a.bw * (i + 0.5);
+    if (isN(y)) g += `<circle cx="${x}" cy="${a.Y(y)}" r="5" fill="${i === vals.length - 1 ? '#FFD400' : '#FFFFFF'}" stroke="#111" stroke-width="2"/>`;
+    g += `<rect x="${PL + a.bw * i}" y="${PT}" width="${a.bw}" height="${CH - PT - PB}" fill="transparent" data-a="tip" data-c="${id}" data-v="${esc(jalShort(l7[i].date) + ': ' + (isN(y) ? fa(y, 1) + ' کیلو' : 'ثبت نشده'))}"/>`;
+  });
+  return `<svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="نمودار وزن ۷ روز">${g}</svg>`;
+}
+
+/* ---------------- منتور ---------------- */
+function viewMentor() {
+  const p = P(), chat = S.D.chat || [];
+  const greet = `سلام ${p.name}. اتفاقات امروزت رو برام بگو: کار، حال، غذا، تمرین، هر چی. من ثبت‌های امروز و این هفته‌ات رو می‌بینم.`;
+  const msgs = chat.map(m => `<div class="msg ${m.role === 'assistant' ? 'a' : 'u'}">${esc(m.text)}${m.mem ? `<span class="mem">یادم ماند: ${esc(m.mem)}</span>` : ''}</div>`).join('');
+  return top(false) + `<div class="chat">${chat.length ? '' : `<div class="msg a">${esc(greet)}</div>`}${msgs}${S.chatBusy ? '<div class="typing">XIVA در حال نوشتن…</div>' : ''}</div>
+    ${chat.length ? '' : `<div class="sugg">${['امروز چطور گذشت؟', 'برای فردا یه برنامه بده', 'این هفته چطور پیش رفتم؟'].map(s => `<button class="chip" data-a="sugg" data-v="${s}">${s}</button>`).join('')}</div>`}
+    <div style="height:110px"></div>`;
+}
+function drawComposer() {
+  const c = $('#composer');
+  if (c.dataset.ready) return;
+  c.dataset.ready = '1';
+  c.innerHTML = `<div class="in2"><textarea id="msg" rows="1" placeholder="بنویس…" aria-label="پیام"></textarea><button data-a="send" aria-label="ارسال">${svg('send', 24)}</button></div>`;
+  const ta = $('#msg');
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; });
+}
+async function sendChat(text) {
+  text = (text || '').trim();
+  if (!text || S.chatBusy) return;
+  const p = P();
+  S.D.chat.push({ role: 'user', text, ts: '' }); S.chatBusy = true; render();
+  try {
+    const r = await api('chat', text, L.mentorContext(S.D, p, todayKey()));
+    S.D.chat.push({ role: 'assistant', text: r.reply, ts: r.ts, mem: (r.remembered || []).join('، ') });
+    (r.remembered || []).forEach(f => S.D.memory.push({ ts: r.ts, fact: f }));
+    saveData();
+  } catch (e) {
+    S.D.chat.pop();
+    const ta = $('#msg'); if (ta) ta.value = text;
+    toast(e.net ? 'برای منتور اینترنت لازم است.' : e.message, 'err');
+  }
+  S.chatBusy = false; render();
+}
+
+/* ---------------- من (تنظیمات) ---------------- */
+function viewMe() {
+  const v = S.D.profile, p = P(), t = L.targets(S.D, p, todayKey());
+  const f = (key, label, mode, unit) => `<div class="field"><label>${label}</label><div class="row"><input class="in" inputmode="${mode || 'decimal'}" data-p="${key}" value="${esc(v[key] != null && v[key] !== '' ? (mode === 'text' ? v[key] : toFa(v[key])) : '')}" ${mode === 'text' ? '' : 'style="direction:ltr;text-align:center;font-weight:700"'}>${unit ? `<span class="muted sm">${unit}</span>` : ''}</div></div>`;
+  const ch = (key, opts) => `<div class="chips">${opts.map(o => `<button class="chip ${String(v[key] || '') === o[0] ? 'on' : ''}" data-a="pset" data-k="${key}" data-v="${o[0]}">${o[1]}</button>`).join('')}</div>`;
+  const standalone = matchMedia('(display-mode: standalone)').matches;
+  return top(false) + `<div class="date"><h1>${esc(p.name)}</h1></div>
+  <section class="card"><h2>اهداف (خودکار)</h2>
+    <div class="kv" style="margin-top:0"><span>کالری روزانه</span><b>${fa(t.kcal)}</b></div>
+    <div class="kv"><span>پروتئین</span><b>${fa(t.protein)} گرم</b></div>
+    <div class="kv"><span>نگهداری تخمینی</span><b>${fa(r50(t.maintenance))}</b></div></section>
+  <section class="card" style="display:grid;gap:14px"><h2 style="margin:0">پروفایل</h2>
+    ${f('name', 'اسم', 'text')}
+    <div class="field"><label>جنسیت</label>${ch('sex', [['m', 'مرد'], ['f', 'زن']])}</div>
+    <div class="grid2">${f('age', 'سن', 'numeric', 'سال')}${f('height', 'قد', 'numeric', 'سانت')}</div>
+    <div class="grid2">${f('goal_weight', 'وزن هدف', 'decimal', 'کیلو')}${f('start_weight', 'وزن شروع', 'decimal', 'کیلو')}</div>
+    <div class="field"><label>تحرک روزانه بدون ورزش</label>${ch('activity', [['low', 'کم'], ['mid', 'متوسط'], ['high', 'زیاد']])}</div></section>
+  <section class="card" style="display:grid;gap:14px"><h2 style="margin:0">تنظیمات محاسبه</h2>
+    <div class="grid2">${f('protein_per_kg', 'پروتئین به ازای هر کیلو', 'decimal', 'گرم')}${f('deficit', 'کسری کالری هدف', 'numeric', 'کالری')}</div>
+    <div class="grid2">${f('creatine_scoop_g', 'هر پیمانه کراتین', 'decimal', 'گرم')}${f('creatine_target_g', 'کراتین روزانه', 'decimal', 'گرم')}</div>
+    <div class="field"><label>عدد کالری ساعت</label>${ch('watch_kcal_type', [['active', 'کالری فعالیت'], ['total', 'کل کالری روز']])}
+      <div class="note">در اپ ساعتت ببین عددی که وارد می‌کنی فقط کالری فعالیت است یا کل کالری روز.</div></div></section>
+  <section class="card"><h2>حافظه منتور</h2>${(S.D.memory || []).length ? S.D.memory.slice(-30).reverse().map(m => `<p class="sm" style="margin:0 0 8px">• ${esc(m.fact)}</p>`).join('') : '<p class="muted sm" style="margin:0">هنوز چیزی ثبت نشده. منتور نکته‌های مهمی را که می‌گویی خودش به خاطر می‌سپارد.</p>'}
+    <div class="note">برای پاک کردن، ردیف مربوط را در برگه XIVA_Memory فایل Sheets حذف کن.</div></section>
+  <section class="card" style="display:grid;gap:10px"><h2 style="margin:0">برنامه</h2>
+    ${S.installEvt && !standalone ? '<button class="btn y" data-a="install">نصب XIVA روی گوشی</button>' : ''}
+    ${standalone ? '' : '<div class="note" style="margin:0">برای نصب: منوی Chrome ← «نصب برنامه» یا «افزودن به صفحه اصلی».</div>'}
+    <div class="kv" style="margin:0"><span class="muted">اتصال</span><span class="sm">${S.online ? 'وصل ✓' : 'آفلاین'}${S.q.length ? ' · ' + toFa(S.q.length) + ' مورد در صف' : ''}</span></div>
+    <div class="kv" style="margin:0"><span class="muted">Gemini</span><span class="sm">${S.D.gemini ? 'کلید ثبت شده' : 'کلید ثبت نشده (منوی XIVA در Sheets)'}</span></div>
+    <button class="btn g" data-a="refresh">همگام‌سازی دوباره</button>
+    <button class="btn line" data-a="disconnect">قطع اتصال این گوشی</button>
+    <p class="xs faint" style="text-align:center;margin:6px 0 0">XIVA ${VERSION} · اعداد کالری تخمینی‌اند و جایگزین پزشک یا متخصص تغذیه نیستند.</p></section>`;
+}
+
+/* ---------------- رویدادها ---------------- */
+function saveProfileField(k, v) {
+  S.D.profile[k] = v === null || v === undefined ? '' : String(v); saveData();
+  enqueue('saveProfile', [{ [k]: S.D.profile[k] }]);
+}
+const A = {
+  tab(el, v) { S.tab = v; render(); window.scrollTo(0, 0); },
+  day(el, v) { const n = +v; const t = todayKey(); S.date = addDays(S.date, n); if (S.date > t) S.date = t; S.est = null; render(); },
+  async connect() {
+    const c = decodeConn($('#code').value);
+    if (!c) { toast('کد اتصال درست نیست؛ دوباره از Sheets کپی کن.', 'err'); return; }
+    const b = $('#cbtn'); b.disabled = true; b.innerHTML = '<span class="spin"></span> در حال اتصال…';
+    await connect(c);
+  },
+  'ob-pick'(el, v) { obNext(v); },
+  'ob-next'() { obNext(); },
+  'ob-back'() { S.ob = Math.max(0, S.ob - 1); render(); },
+  'ob-finish'() { obFinish(); },
+  async estimate() {
+    const text = $('#foodtext').value.trim();
+    if (!text) { toast('بنویس چی خوردی', 'err'); return; }
+    S.foodDraft = text; S.busy = true; render();
+    try { const r = await api('estimateFood', text); S.est = { text, items: r.items, note: r.note }; }
+    catch (e) { toast(e.net ? 'برای محاسبه با Gemini اینترنت لازم است.' : e.message, 'err'); }
+    S.busy = false; render();
+  },
+  'est-del'(el, v) { S.est.items.splice(+v, 1); render(); },
+  'est-cancel'() { S.est = null; render(); },
+  'est-save'() {
+    const now = new Date(), time = pad(now.getHours()) + ':' + pad(now.getMinutes());
+    const items = S.est.items.map(x => ({ id: uid('F'), date: S.date, time: S.date === todayKey() ? time : '', text: S.est.text, name: x.name, amount: x.amount,
+      kcal: Math.round(num(x.kcal) || 0), protein: num(x.protein) || 0, carb: num(x.carb) || 0, fat: num(x.fat) || 0, source: 'gemini' }));
+    S.D.foods.push(...items); saveData(); enqueue('addFoods', [items]);
+    S.est = null; S.foodDraft = ''; render();
+    toast('ثبت شد');
+  },
+  'fav-add'(el, v, id) {
+    const f = S.D.favorites.find(x => x.id === id); if (!f) return;
+    const now = new Date();
+    const it = { id: uid('F'), date: S.date, time: S.date === todayKey() ? pad(now.getHours()) + ':' + pad(now.getMinutes()) : '', text: '', name: f.name, amount: f.amount,
+      kcal: num(f.kcal) || 0, protein: num(f.protein) || 0, carb: num(f.carb) || 0, fat: num(f.fat) || 0, source: 'fav' };
+    S.D.foods.push(it); saveData(); enqueue('addFoods', [[it]]); render(); toast(f.name + ' اضافه شد');
+  },
+  'fav-toggle'(el, v, id) {
+    const f = S.D.foods.find(x => x.id === id); if (!f) return;
+    const ex = S.D.favorites.find(x => x.name === f.name);
+    if (ex) { S.D.favorites = S.D.favorites.filter(x => x !== ex); enqueue('deleteFavorite', [ex.id]); toast('از همیشگی‌ها برداشته شد'); }
+    else { const fv = { id: uid('V'), name: f.name, amount: f.amount, kcal: f.kcal, protein: f.protein, carb: f.carb, fat: f.fat }; S.D.favorites.push(fv); enqueue('addFavorite', [fv]); toast('به همیشگی‌ها اضافه شد؛ دفعه بعد با یک لمس'); }
+    saveData(); render();
+  },
+  'food-del'(el, v, id) { S.D.foods = S.D.foods.filter(x => x.id !== id); saveData(); enqueue('deleteFood', [id]); render(); },
+  cre(el, v) { const d = L.day(S.D, S.date); setDay(S.date, 'creatine_scoops', Math.max(0, (num(d.creatine_scoops) || 0) + +v)); render(); },
+  wt(el, v) { const d = L.day(S.D, S.date); setDay(S.date, 'workout_type', d.workout_type === v ? '' : v); if (d.workout_type === '') setDay(S.date, 'workout_min', null); render(); },
+  tip(el) { const t = $('#tip-' + el.dataset.c); if (t) t.textContent = el.dataset.v; },
+  sugg(el, v) { sendChat(v); },
+  send() { const ta = $('#msg'); const t = ta.value; ta.value = ''; ta.style.height = 'auto'; sendChat(t); },
+  pset(el, v) { saveProfileField(el.dataset.k, v); render(); },
+  async install() { if (!S.installEvt) return; S.installEvt.prompt(); try { await S.installEvt.userChoice; } catch (e) { /* لغو */ } S.installEvt = null; render(); },
+  'install-off'() { store.set('xiva_install_off', true); render(); },
+  async refresh(el) { el.disabled = true; el.innerHTML = '<span class="spin"></span>'; await loadAll(); toast(S.online ? 'به‌روز شد' : 'آفلاین'); },
+  disconnect() {
+    if (!confirm('اتصال این گوشی قطع شود؟ داده‌ها در Google Sheets می‌مانند.')) return;
+    S.conn = null; S.D = null; S.q = []; ['xiva_conn', 'xiva_data', 'xiva_q'].forEach(k => { try { localStorage.removeItem(k); } catch (e) { /* */ } }); render();
+  }
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  const fn = A[el.dataset.a]; if (fn) { e.preventDefault(); fn(el, el.dataset.v, el.dataset.id); }
+});
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.f) {
+    const f = el.dataset.f, v = num(el.value);
+    const lim = { weight: [25, 350], steps: [0, 150000], kcal_watch: [0, 8000], sleep_h: [0, 24], rhr: [25, 220], workout_min: [0, 600] }[f];
+    if (v !== null && lim && (v < lim[0] || v > lim[1])) { toast('عدد نامعتبر است', 'err'); render(); return; }
+    setDay(S.date, f, v === null ? null : (f === 'weight' || f === 'sleep_h' ? Math.round(v * 10) / 10 : Math.round(v)));
+    render(); return;
+  }
+  if (el.dataset.e) { const [i, k] = el.dataset.e.split('.'); S.est.items[+i][k] = num(el.value) || 0; render(); return; }
+  if (el.dataset.p) { const k = el.dataset.p; saveProfileField(k, k === 'name' ? el.value.trim() : (num(el.value) === null ? '' : num(el.value))); render(); }
+});
+document.addEventListener('input', e => { if (e.target.id === 'foodtext') S.foodDraft = e.target.value; });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'obv') { e.preventDefault(); obNext(); }
+  if (e.key === 'Enter' && e.target.id === 'msg' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); A.send(); }
+});
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installEvt = e; if (S.D && P().onboarded) render(); });
+window.addEventListener('online', () => { S.online = true; flush(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.date < todayKey() && !S.est) { S.date = todayKey(); render(); } });
+
+/* ---------------- شروع ---------------- */
+/** اگر لینک اتصال (#c=…) باز شده، به آن وصل شو؛ کد از نوار آدرس پاک می‌شود */
+async function fromHash() {
+  if (!location.hash) return false;
+  const hc = decodeConn(location.hash);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!hc || (S.conn && S.conn.k === hc.k && S.conn.u === hc.u)) return false;
+  S.D = null; S.q = []; store.set('xiva_q', []); render();
+  if (await connect(hc)) toast('وصل شد ✓');
+  return true;
+}
+window.addEventListener('hashchange', fromHash);
+async function init() {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* بدون حالت آفلاین */ });
+  if (await fromHash()) return;
+  render();
+  if (S.conn) await loadAll(!S.D);
+}
+window.XL = { L, jal, jalLong, g2j, j2g, decodeConn, fa, num };
+init();
+})();
